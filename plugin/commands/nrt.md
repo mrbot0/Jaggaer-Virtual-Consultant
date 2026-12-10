@@ -70,9 +70,10 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
       node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/retry-queued.mjs" --customer <C> --json
 
   `--dry-run`: aggiungi `--dry-run` alla prima (solo il payload). Jira irraggiungibile ⇒ coda offline, exit 0: la run non
-  fallisce; più tardi `--retry-queued` (la terza). Exit 3 con `failed`: quegli scope non sono pubblicati (motivo
-  nell'esito dello scope), gli altri sì — riportalo e, corretta la causa, ripeti la prima con `--scope <S>`. Le
-  credenziali restano nelle variabili d'ambiente: mai stamparle.
+  fallisce, e la seconda (verify) esce anch'essa con 0 e `status: "in coda"`, `verified: false` (non ancora verificabile:
+  riportalo così, mai come verificato); più tardi `--retry-queued` (la terza), poi di nuovo la seconda. Exit 3 con
+  `failed`: quegli scope non sono pubblicati (motivo nell'esito dello scope), gli altri sì — riportalo e, corretta la
+  causa, ripeti la prima con `--scope <S>`. Le credenziali restano nelle variabili d'ambiente: mai stamparle.
 - `report [<RUN>]` — report di test (RPT, §29.8): verdetto per scope, fallimenti con classificazione e azione:
 
       node "${CLAUDE_PLUGIN_ROOT}/scripts/report/build-report.mjs" --kind test --run <RUN> --payload-file customers/<C>/.sessions/<sessione>/report.yaml --json

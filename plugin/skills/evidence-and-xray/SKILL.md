@@ -40,7 +40,8 @@ dossier e **non** si pubblica (skill `data-safety`).
 
 La selezione la fa `scripts/evidence/select.mjs` (scrive la selezione nel run); il foglio dei provini
 `scripts/evidence/contact-sheet.mjs`; la pubblicazione `scripts/xray/publish.mjs` e la verifica di rilettura
-`scripts/xray/verify.mjs`. Jira irraggiungibile ⇒ **coda offline** e uscita 0: il run non fallisce per l'ALM;
+`scripts/xray/verify.mjs`. Jira irraggiungibile ⇒ **coda offline** e uscita 0: il run non fallisce per l'ALM (verify
+esce con 0 e `status: "in coda"`, `verified: false`: non ancora verificato);
 `scripts/xray/retry-queued.mjs` la riprova più tardi. Le credenziali stanno solo nelle variabili d'ambiente: mai
 stamparle, mai chiederle.
 
