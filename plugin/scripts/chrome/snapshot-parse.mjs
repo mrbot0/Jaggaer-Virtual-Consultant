@@ -31,6 +31,8 @@ export function detectFormat(text) {
   if (/^\s*uid=\S+\s+\S/m.test(s)) return "chrome-devtools";
   if (/\[ref=e\d+\]/.test(s) || /^-\s*Page URL:/m.test(s)) return "playwright";
   if (/\[ref_\d+\]/.test(s) || /^Tab Context:/m.test(s)) return "claude-browser";
+  // ciclo 2: albero JSON o codifica sperimentale dopo l'intestazione di take_snapshot (DevTools 1.11+)
+  if (/^##\s+Latest page snapshot\s*$/m.test(s) || devtoolsJsonTree(s)) return "chrome-devtools";
   return "text";
 }
 
@@ -81,17 +83,37 @@ export const EXPOSES = {
 const base = (format) => ({ format, exposes: EXPOSES[format], url: null, title: null, tab: null, elements: [], texts: [], textNodes: [], messages: [], headings: [] });
 
 // ---- Chrome DevTools ----
-const DT_LINE = /^(\s*)uid=(\S+)\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)")?(.*)$/;
+// Ciclo 2 di bug fixing (10/12/2026, formati verificati sul codice di chrome-devtools-mcp 1.11.0 e 1.16.0 e sulle catture
+// reali di AVVA con il plugin ufficiale 1.11.0): dalla 1.11 lo StaticText non stampa il ruolo (`uid=2_1 "Login"`: prima il
+// parser prendeva `"Login"` come ruolo e perdeva il testo); un id vuoto stampa `uid=` (1.11) o niente (1.16: radice `generic`
+// di uno snapshot con selettore, nodi senza backendNodeId); in coda può esserci «[selected in the DevTools Elements panel]».
+// Ruolo assente: StaticText se c'è un nome, generic altrimenti. Un id vuoto non è un ref.
+const DT_LINE = /^(\s*)uid=([^\s"]*)(?:[ \t]+(?!")([^\s"]+))?(?:[ \t]+"((?:[^"\\]|\\.)*)")?(.*)$/;
+// nodo senza `uid=` (1.16): ruolo in minuscolo (o un ruolo interno di Chrome) e/o nome fra virgolette, poi solo attributi;
+// si legge solo dentro l'albero (dopo «## Latest page snapshot», dopo una riga uid= o come radice di un file salvato) e
+// l'albero finisce alla prima riga che non è un nodo: le righe di prosa della risposta non diventano nodi
+const DT_BARE = /^(\s*)(?:([a-z][\w-]*|RootWebArea|StaticText|LineBreak|InlineTextBox|ListMarker)(?=[ \t]|$))?(?:[ \t]*"((?:[^"\\]|\\.)*)")?((?:[ \t]+[A-Za-z][\w-]*(?:="(?:[^"\\]|\\.)*")?)*)[ \t]*$/;
+const DT_SELECTED = /[ \t]*\[selected in the DevTools Elements panel\][ \t]*$/;
+const DT_HEADER = /^##\s+Latest page snapshot\s*$/;
 const DT_ATTR = /([A-Za-z][\w-]*)(?:="((?:[^"\\]|\\.)*)")?/g;
 function parseDevtools(text) {
   const out = base("chrome-devtools");
   const nodes = [];
   const stack = [];
   let first = true;
-  for (const line of text.split(/\r?\n/)) {
-    const m = DT_LINE.exec(line);
-    if (!m) continue;
-    const [, ind, uid, role, rawName, rest] = m;
+  let seq = 0;
+  const lines = text.split(/\r?\n/);
+  const bare = (line) => { const b = DT_BARE.exec(line.replace(DT_SELECTED, "")); return b && (b[2] || b[3] != null) ? [b[0], b[1], "", b[2], b[3], b[4]] : null; };
+  const firstLine = lines.find((l) => l.trim());
+  let inTree = firstLine != null && !DT_LINE.test(firstLine) && !!bare(firstLine) && lines.some((l) => DT_LINE.test(l));
+  for (const line of lines) {
+    if (DT_HEADER.test(line)) { inTree = true; continue; }
+    let m = DT_LINE.exec(line.replace(DT_SELECTED, ""));
+    if (m) inTree = true;
+    else if (inTree) { m = bare(line); if (!m) { inTree = false; continue; } }
+    else continue;
+    const [, ind, uid, rawRole, rawName, rest] = m;
+    const role = rawRole ?? (rawName != null ? "StaticText" : "generic");
     const attrs = {};
     for (const a of rest.matchAll(DT_ATTR)) attrs[a[1]] = a[2] === undefined ? "" : unq(a[2]);
     if (first) {
@@ -101,7 +123,8 @@ function parseDevtools(text) {
     const depth = ind.length;
     while (stack.length && stack[stack.length - 1].depth >= depth) stack.pop();
     const name = rawName != null ? clean(unq(rawName)) : "";
-    const n = { id: uid, parent: stack.length ? stack[stack.length - 1].id : null, role, name, ref: uid };
+    const id = uid || `~${seq++}`;
+    const n = { id, parent: stack.length ? stack[stack.length - 1].id : null, role, name, ref: uid || null };
     if (role === "StaticText") n.text = name;
     if ("required" in attrs) n.required = boolAttr(attrs.required);
     if ("disabled" in attrs) n.disabled = boolAttr(attrs.disabled);
@@ -116,9 +139,99 @@ function parseDevtools(text) {
     if ("multiline" in attrs) n.multiline = boolAttr(attrs.multiline);
     if (attrs.url && role !== "RootWebArea") n.url = attrs.url;
     nodes.push(n);
-    stack.push({ depth, id: uid });
+    stack.push({ depth, id });
   }
   return finish(out, nodes);
+}
+
+// Albero JSON di take_snapshot (structuredContent.snapshot, client a riga di comando: { id, role, name, …attributi,
+// children }): stringhe già con escape, nessuna ambiguità di lettura.
+function devtoolsJsonTree(s) {
+  if (!/^\s*\{/.test(s) || !/"role"\s*:/.test(s)) return null;
+  let o;
+  try { o = JSON.parse(s); } catch { return null; }
+  const root = o?.snapshot && typeof o.snapshot === "object" ? o.snapshot : o;
+  return root && typeof root === "object" && typeof root.role === "string" ? root : null;
+}
+function treeNodes(root, out) {
+  const nodes = [];
+  let seq = 0;
+  const walk = (o, parent) => {
+    if (!o || typeof o !== "object" || nodes.length > 200000) return;
+    const id = typeof o.id === "string" && o.id ? o.id : `~${seq++}`;
+    const ref = typeof o.id === "string" && o.id ? o.id : null;
+    const role = typeof o.role === "string" && o.role ? (o.role === "none" ? "none" : o.role) : (o.name ? "StaticText" : "generic");
+    const name = typeof o.name === "string" ? clean(o.name) : "";
+    const n = { id, parent, role, name, ref };
+    if (role === "StaticText") n.text = name;
+    if (o.required !== undefined) n.required = o.required === true || o.required === "true";
+    if (o.disabled !== undefined) n.disabled = o.disabled === true || o.disabled === "true";
+    if (o.checked !== undefined) n.checked = o.checked === "mixed" ? "mixed" : o.checked === true || o.checked === "true";
+    if (typeof o.value === "string" || typeof o.value === "number") n.value = String(o.value);
+    if (o.level !== undefined) n.level = Number(o.level);
+    for (const k of ["description", "placeholder"]) if (typeof o[k] === "string" && o[k]) n[k] = o[k];
+    if (o.readonly !== undefined) n.readonly = o.readonly === true || o.readonly === "true";
+    if (o.invalid !== undefined) n.invalid = o.invalid !== false && o.invalid !== "false";
+    if (o.multiline !== undefined) n.multiline = o.multiline === true || o.multiline === "true";
+    if (typeof o.url === "string" && role !== "RootWebArea") n.url = o.url;
+    if (!nodes.length && role === "RootWebArea") { out.title = name || null; out.url = typeof o.url === "string" ? o.url : null; }
+    nodes.push(n);
+    for (const c of Array.isArray(o.children) ? o.children : []) walk(c, id);
+  };
+  walk(root, null);
+  return nodes;
+}
+function parseDevtoolsJson(root) {
+  const out = base("chrome-devtools");
+  return finish(out, treeNodes(root, out));
+}
+
+// Codifiche sperimentali (--experimentalDataFormat=toon|gcf, pacchetti esterni non verificabili qui): si legge al meglio la
+// forma TOON a elenco (`id: …`, `role: …`, `name: …`, `- ` per ogni figlio), si tracciano in `warnings` e nessun ref si lega
+// (formatMismatch). Un'altra codifica: solo il testo, con l'avviso. Mai un'eccezione (decisione dell'utente: «quando va in
+// errore non si deve bloccare subito ma deve fare quello che può e tracciare l'errore»).
+const TOON_KV = /^(\s*)(-\s+)?([A-Za-z][\w-]*)(?:\[\d+\](?:\{[^}]*\})?)?:\s*(.*)$/;
+const toonValue = (v) => { const s = v.trim(); const q = /^"((?:[^"\\]|\\.)*)"$/.exec(s); if (!q) return s; try { return JSON.parse(`"${q[1]}"`); } catch { return q[1]; } };
+function devtoolsEncoded(text) {
+  const lines = text.split(/\r?\n/);
+  const h = lines.findIndex((l) => DT_HEADER.test(l));
+  if (h < 0) return null;
+  const body = lines.slice(h + 1).filter((l) => l.trim() && !/^##\s/.test(l));
+  if (!body.length || body.some((l) => DT_LINE.test(l))) return null;
+  const toon = body.filter((l) => TOON_KV.test(l)).length >= Math.max(2, Math.floor(body.length * 0.6)) && body.some((l) => /^\s*(-\s+)?role:/.test(l));
+  if (!toon) {
+    const out = parseText(text);
+    out.format = "chrome-devtools";
+    out.exposes = EXPOSES["chrome-devtools"];
+    out.formatMismatch = "encoded";
+    out.warnings = ["snapshot di Chrome DevTools in una codifica non riconosciuta (--experimentalDataFormat?): letto solo come testo, nessun ref legato"];
+    return out;
+  }
+  // TOON a elenco → albero: ogni `- ` apre un nodo figlio del nodo con il rientro minore più vicino
+  const root = { children: [] };
+  const stack = [{ ind: -1, node: root }];
+  let cur = null;
+  for (const l of body) {
+    const m = TOON_KV.exec(l);
+    if (!m) continue;
+    const [, ind, dash, key, val] = m;
+    const level = ind.length;
+    if (dash || !cur) {
+      while (stack.length > 1 && stack[stack.length - 1].ind >= level) stack.pop();
+      const node = { children: [] };
+      (stack[stack.length - 1].node.children).push(node);
+      stack.push({ ind: level, node });
+      cur = node;
+    }
+    if (key === "children") continue;
+    if (val !== "") cur[key] = toonValue(val);
+  }
+  const top = root.children.length === 1 ? root.children[0] : { role: "generic", children: root.children };
+  const out = base("chrome-devtools");
+  finish(out, treeNodes(top, out));
+  out.formatMismatch = "toon";
+  out.warnings = ["snapshot di Chrome DevTools in codifica TOON (--experimentalDataFormat=toon): letto al meglio, nessun ref legato"];
+  return out;
 }
 
 // ---- Claude browser / Claude in Chrome ----
@@ -236,7 +349,9 @@ function parseText(text) {
 // quella famiglia: il formato non si fiuta dal contenuto, che la pagina controlla in parte (Claude read_page stampa
 // placeholder e valori grezzi, a capo compresi). Un formato fiutato diverso dalla famiglia resta in formatMismatch
 // (il chiamante non lega alcun ref). Il testo semplice (nessun formato strutturato) si legge come testo.
-const PARSERS = { "chrome-devtools": parseDevtools, "claude-browser": parseClaude, playwright: parsePlaywright };
+// ciclo 2: DevTools in albero JSON o in una codifica sperimentale prima del parser a righe
+const devtoolsAny = (s) => { const j = devtoolsJsonTree(s); if (j) return parseDevtoolsJson(j); return devtoolsEncoded(s) ?? parseDevtools(s); };
+const PARSERS = { "chrome-devtools": devtoolsAny, "claude-browser": parseClaude, playwright: parsePlaywright };
 export function parseSnapshot(text, { family = null } = {}) {
   const s = String(text ?? "");
   const f = detectFormat(s);
@@ -246,7 +361,7 @@ export function parseSnapshot(text, { family = null } = {}) {
     if (f !== family) out.formatMismatch = f;
     return out;
   }
-  if (f === "chrome-devtools") return parseDevtools(s);
+  if (f === "chrome-devtools") return devtoolsAny(s);
   if (f === "claude-browser") return parseClaude(s);
   if (f === "playwright") return parsePlaywright(s);
   return parseText(s);

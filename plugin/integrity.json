@@ -1,6 +1,6 @@
 {
   "version": "3.3.0",
-  "generated_at": "2026-12-10T14:10:29.043Z",
+  "generated_at": "2026-12-10T14:10:50.233Z",
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "f8abe83cb2d8b1801ff45a6c890f7f715d6a883b5be796f716fade623da530f4",
@@ -301,7 +301,7 @@
     "hooks/lib/io.mjs": "c89f15b43cacc5a7767d94e6b1dab1862d34170aa4dfafc193daf0ff847b3d1f",
     "hooks/lib/manager-usage.mjs": "0a8cd21cf2bad30ad5fd6f118d9ffd8f647803a61cad65f52bff6bdbb4014876",
     "hooks/lib/mcp-allowlist.json": "a2c8f44686d3ec4a88b0e2aa42d87de2918aa9f4d9dcafaba2f2d595aaebd7d1",
-    "hooks/lib/observe-append.mjs": "b377dce927249a4a19eb7a766cfc9577352411253780e59d20a81bfdec120182",
+    "hooks/lib/observe-append.mjs": "3bfe9d676201dac9c6393faf1feb7c74572a73d76e9684ef8d6d89e056441ac2",
     "hooks/lib/observe/binding.mjs": "d32a6f3666ab49d57b5bdec3baa92d975ac7ff1dd8be251350e609f3a8043ae3",
     "hooks/lib/observe/snapshot-file.mjs": "5b84dbdad60f26a0c7440cb76bbc8c48d10ebb24a1a09d131eb3913b8a604d45",
     "hooks/lib/observe/store.mjs": "05d81e743eca1da9eb60d619ca8b838653d5fdb15e68ba0de8b1d3c90ac68d06",
@@ -514,7 +514,7 @@
     "scripts/chrome/expect-compare.mjs": "5dc70f27ab2516d1b90e1d3ad343c48b3228422172f5d1995202abe8b3147e0a",
     "scripts/chrome/png.mjs": "92dbfc40a228bff849ba2f190a633aa9bbec04cc076c486be50800c4850cbfb3",
     "scripts/chrome/redact.mjs": "4684d908b779ff3c8010a0b851969d6fc5214363a77ed0768799698373d69012",
-    "scripts/chrome/snapshot-parse.mjs": "d7968bc9b5ef522bd1d058a55b3f39ed69580e113fbe7e64aa7295796f8a6013",
+    "scripts/chrome/snapshot-parse.mjs": "cee2643d82f91b6c2592a92ccdc539f06d2e674324eb2619e0b029661bb0c7e8",
     "scripts/chrome/survey.mjs": "874e854b0047138948d73ddf6b43f6771a7736ca2b3918ebe505769c4116ec6a",
     "scripts/compile/compile-case.mjs": "4c4763a818f3f4122bb148d71fcdc613756bb615030b49128c3c18598c9b5f67",
     "scripts/compile/compile-cfp.mjs": "cec2893a659e38f966498ab090c975f7777f2d00c83a99420f9f06ac654ac32a",
