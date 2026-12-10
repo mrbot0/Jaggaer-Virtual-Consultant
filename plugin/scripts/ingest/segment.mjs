@@ -155,7 +155,7 @@ export function splitSentences(text) {
 }
 
 export function docIdToken(codeOrId) {
-  const m = /\.DOC\.(\d{4})(?:\.v\d+)?$/.exec(String(codeOrId ?? ""));
+  const m = /\.DOC\.(\d{4}|[1-9]\d{4})(?:\.v\d+)?$/.exec(String(codeOrId ?? ""));   // SEQ a 4 o 5 cifre (perf-3)
   if (m) return `DOC${m[1]}`;
   const t = String(codeOrId ?? "DOC").toUpperCase().replace(/[^A-Z0-9]+/g, "");
   return (t || "DOC").slice(0, 32);

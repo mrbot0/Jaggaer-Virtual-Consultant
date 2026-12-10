@@ -1,6 +1,6 @@
 {
   "version": "3.4.0",
-  "generated_at": "2026-12-10T19:20:38.636Z",
+  "generated_at": "2026-12-10T19:21:34.847Z",
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "be734d1646d8319c29d3f64c9ae6b9935d8aa98020a741eec6d66e641b99a2ab",
@@ -555,7 +555,7 @@
     "scripts/evidence/select.mjs": "27eea44dcaaefff3696984fa8e8c9a90b37df089b387eb3779550184bc1adbdb",
     "scripts/explore/explore.mjs": "cbc2d5d23cb6cf8327e3da5267bebc5f6ca2c603ad8dc8c5b0186ecb111d80d2",
     "scripts/ingest/aliases.mjs": "379ec827ce4c037c95ba98a4915f1c4c36cab6a3c9b7d4bb77f865b09926ef45",
-    "scripts/ingest/complete.mjs": "e0566d6e45c50e9132fee1ac12d3b9561871de1a6ac64d19bf78b96d122abb42",
+    "scripts/ingest/complete.mjs": "f505037b447bf3c04e2721f83f048302e647221a8bd3ca776f099ea9dbd4e91d",
     "scripts/ingest/dedupe.mjs": "4b50b5dbcbe5ae2d506a0e670b5fbbdf914373213ad68bf50a001a1d5358d79a",
     "scripts/ingest/deontic.mjs": "c58262145e71e2ad3c6412cde89e997dc6d56aaeda44affcfc6971b2945e14e0",
     "scripts/ingest/doc-diff.mjs": "1203517c78011a7aefa370e077b8d5fcc974f9d00b5938e5c1f51fdae98bc7a9",
@@ -590,7 +590,7 @@
     "scripts/ingest/profile-doc.mjs": "99d0bc27661dca39cbdad4b6c64caa8d5c2b168bb940ad8ad0fb7526f271a297",
     "scripts/ingest/redact.mjs": "a190b8c95a7b64483e036f1c04da405338e6dd3ab4068d31d8ec8e35c45fa7bc",
     "scripts/ingest/residue.mjs": "36ca8bac9fbd29d39862a1b862ce54f6c37c495b14172d4e48052d6d8c77d615",
-    "scripts/ingest/segment.mjs": "7dc34cbd1a2f60276d22f795ee456839e1c156fe8eef73822e95d4e595ff334d",
+    "scripts/ingest/segment.mjs": "9bdb3698af11442c62ebac696b7913e6ba9711fe55c29580e501241dac33dbae",
     "scripts/kb/assign-seq.mjs": "14932da22117e567e22e2dcd06f671895a0b7c340aca26102ab972056959d56c",
     "scripts/kb/atlas-build.mjs": "d315eb89e0e15f324c2af8baeaa753b444e00684b69113028c9c1e596fc90904",
     "scripts/kb/atlas-write.mjs": "248919fca24def5c4ba23b573868f1765eeec48c49775d07175661c83153428c",

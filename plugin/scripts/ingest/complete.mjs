@@ -26,13 +26,17 @@ import { allows } from "../../hooks/lib/policy.mjs";
 import { SCOPES } from "../kb/codes.mjs";
 import { writeFileAtomic } from "../../hooks/lib/fsx.mjs";
 
-const DOC_RE = /^DOC\d{4}$/;
+// SEQ dei codici (perf-3): 0001–9999 a 4 cifre con gli zeri, poi 10000–99999 senza zeri iniziali.
+const SEQ = String.raw`(?:\d{4}|[1-9]\d{4})`;
+const DOC_RE = new RegExp(`^DOC${SEQ}$`);
+const DOC_FILE_RE = new RegExp(`^DOC${SEQ}\\.yaml$`);
+const CODE_RE = new RegExp(`^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.${SEQ}$`);
 // 18/11/2026 (ciclo di bug fixing): anche i candidati di documento di extract.documentCandidates (R.DOCnnnn.C001 parametro
 // di configurazione, F001 workflow, I001 integrazione: tutti needs_llm) e le unità oltre la 9999 (segment numera con
 // padStart(4), U.DOCnnnn.10000). Prima apply e mark li rifiutavano come «raw_id non valido»: su ENEL 9 documenti avevano
 // grezzi che restavano «da completare» per sempre e `remaining` non arrivava mai a 0.
-const RAW_ID = /^R\.(DOC\d{4})\.(?:\d{4,}|[A-Z]\d{3,})$/;
-const UNIT_RE = /^U\.DOC\d{4}\.\d{4,}$/;
+const RAW_ID = new RegExp(String.raw`^R\.(DOC${SEQ})\.(?:\d{4,}|[A-Z]\d{3,})$`);
+const UNIT_RE = new RegExp(String.raw`^U\.DOC${SEQ}\.\d{4,}$`);
 const now = () => new Date().toISOString();
 
 export function paths(ws, { customer = null, scope }) {
@@ -41,7 +45,7 @@ export function paths(ws, { customer = null, scope }) {
   const base = customer ? join(ws, "customers", customer) : ws;
   return { raw: join(base, "_inbox", scope, "raw"), units: join(customer ? base : join(ws, "product"), "sources", "units") };
 }
-const docs = (p) => (existsSync(p.raw) ? readdirSync(p.raw).filter((f) => /^DOC\d{4}\.yaml$/.test(f)).map((f) => f.slice(0, -5)).sort() : []);
+const docs = (p) => (existsSync(p.raw) ? readdirSync(p.raw).filter((f) => DOC_FILE_RE.test(f)).map((f) => f.slice(0, -5)).sort() : []);
 const loadDoc = (p, doc) => YAML.parseDocument(readFileSync(join(p.raw, `${doc}.yaml`), "utf8"));
 // i grezzi di T0 usano ancore YAML (&a1 / *a1) per item: oltre 100 alias la libreria si ferma («Excessive alias count»)
 const ALIASES = 100000;
@@ -147,7 +151,7 @@ export function ready(ws, opts, { max = 20 } = {}) {
 export function mark(ws, opts, rawId, code) {
   const m = RAW_ID.exec(String(rawId ?? ""));
   if (!m) throw new Error("raw_id non valido (R.DOCnnnn.nnnn o, per un candidato di documento, R.DOCnnnn.C001)");
-  if (!/^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}$/.test(String(code ?? ""))) throw new Error(`codice non valido: ${code}`);
+  if (!CODE_RE.test(String(code ?? ""))) throw new Error(`codice non valido: ${code}`);
   const p = paths(ws, opts);
   const file = join(p.raw, `${m[1]}.yaml`);
   if (!existsSync(file)) throw new Error(`documento grezzo inesistente: ${m[1]}`);

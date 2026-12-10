@@ -54,6 +54,13 @@ test("hash stabile e codici conservati fra versioni: invariate stesso codice, mo
   assert.equal(docIdToken("guida-utente-1a2b"), "GUIDAUTENTE1A2B");
 });
 
+test("docIdToken: SEQ a 5 cifre (10000–99999, senza zeri iniziali) come le 4 cifre; 5 cifre con lo zero iniziale no", () => {
+  assert.equal(docIdToken("C.ENEL.XSC.DOC.10000"), "DOC10000");
+  assert.equal(docIdToken("C.ENEL.XSC.DOC.99999.v2"), "DOC99999");
+  assert.equal(docIdToken("C.ENEL.XSC.DOC.9999"), "DOC9999");
+  assert.notEqual(docIdToken("C.ENEL.XSC.DOC.01234"), "DOC01234", "01234 non è un SEQ valido");
+});
+
 test("procedura: ≤ 15 passi; oltre si spezza per blocchi con il passo di confine in entrambe e ogni passo diventa un'unità `passo`", () => {
   const steps = Array.from({ length: 20 }, (_, i) => `${i + 1}. Selezionare la voce numero ${i + 1}.`);
   const { units } = segmentUnits(doc([sec("1", "Configurare il catalogo", ["Per configurare:", ...steps])]));
