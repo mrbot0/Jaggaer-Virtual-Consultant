@@ -216,6 +216,7 @@ test("commands/, product/, clusters/, package.json e package-lock.json nel perim
 test("agents/ e skills/ nel perimetro d'integrità: definizione alterata ⇒ verify ok:false", async () => {
   const { SCOPE_DIRS } = await import("../../hooks/lib/integrity.mjs");
   assert.ok(SCOPE_DIRS.includes("agents") && SCOPE_DIRS.includes("skills"));
+  assert.ok(SCOPE_DIRS.includes("agent-references"), "perf-2: i riferimenti degli agenti sono istruzioni come agents/");
   const p = copyPlugin();
   mkdirSync(join(p, "skills", "reasoning-cycle"), { recursive: true });
   writeFileSync(join(p, "skills", "reasoning-cycle", "SKILL.md"), "---\nname: reasoning-cycle\ndescription: x\n---\n");

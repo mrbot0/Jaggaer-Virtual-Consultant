@@ -111,7 +111,10 @@ export async function buildDefect(ws, { customer, config, finding }) {
   const plan = (() => { try { return JSON.parse(readFileSync(join(ws, "customers", customer, "runs", run, "cases", caseId, "plan.json"), "utf8")); } catch { return null; } })();
   if (!plan) warnings.push(`plan.json del caso assente: passi per riprodurre non disponibili`);
   // evidenze strict: il sink xray di DT-009 per il caso; con evidence[] del finding, solo quelle (se strict)
-  const sel = selectEvidence(ws, { customer, run, xrayCap: config.attachments_cap ?? 5 }).cases[caseId]?.xray ?? [];
+  const selection = selectEvidence(ws, { customer, run, xrayCap: config.attachments_cap ?? 5 });
+  // perf-2: file del run illeggibili (piani, checkpoint, metadati EVD) ⇒ evidenze forse mancanti: lo si dice nel Defect
+  for (const e of selection.errors ?? []) warnings.push(`evidenze forse incomplete: ${e.error}`);
+  const sel = selection.cases[caseId]?.xray ?? [];
   const wanted = Array.isArray(finding.evidence) && finding.evidence.length ? finding.evidence : null;
   const chosen = wanted ? sel.filter((e) => wanted.includes(e.id)) : sel;
   if (wanted) for (const id of wanted.filter((w) => !sel.some((e) => e.id === w))) warnings.push(`evidenza ${id} esclusa: non pubblicabile con profilo strict (o fuori dal tetto) — resta nel dossier`);
@@ -166,9 +169,16 @@ export function priorPublication(file, queue) {
   if (typeof p.key === "string" && ISSUE_KEY.test(p.key)) return { key: p.key, existing: true };
   if (p.queued && typeof p.id === "string") {
     let entry = null;
-    try { entry = queue?.list().find((e) => e.id === p.id) ?? null; } catch (err) {
+    let unreadable = null;
+    try {
+      const s = typeof queue?.scan === "function" ? queue.scan() : { entries: queue?.list() ?? [], unreadable: [] };
+      entry = s.entries.find((e) => e.id === p.id) ?? null;
+      unreadable = s.unreadable.find((u) => u.id === p.id) ?? null;
+    } catch (err) {
       throw new XrayError(2, `coda offline illeggibile: ${String(err?.message ?? err).split("\n")[0].slice(0, 160)} — la voce ${p.id} potrebbe essere ancora pendente: nessuna ripubblicazione (rischio di un Defect doppio)`);
     }
+    // perf-2: la voce esiste ma è illeggibile ⇒ non è «sparita» (prima: list() la scartava e il Defect si ripubblicava)
+    if (unreadable && !entry) throw new XrayError(2, `voce di coda ${p.id} illeggibile (${unreadable.error}): potrebbe essere ancora pendente o già inviata — nessuna ripubblicazione (rischio di un Defect doppio), correggere il file`);
     if (entry?.status === "sent" && typeof entry.key === "string") return { key: entry.key, existing: true, via: p.id };
     if (entry && entry.status !== "failed") return { queued: true, id: p.id, existing: true };
   }

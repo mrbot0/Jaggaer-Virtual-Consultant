@@ -415,7 +415,7 @@ campi già memorizzati arricchiti (valori, obbligo). Restituisce l'elenco "todo"
 Sessione riusata da un cliente all'altro: --customer <C> diverso dal cliente attuale è ammesso se la sessione ha un
 registro dell'esplorazione di <C> (customers/<C>/.sessions/<sid>/atlas/pages.jsonl); scope dal session.json di <C>.
 
-Exit code: 0 ok · 1 uso o registro assente · 2 sistema · 3 cliente diverso dalla sessione senza un suo registro.`;
+Exit code: 0 ok · 1 uso o registro assente · 2 sistema · 3 cliente diverso dalla sessione senza un suo registro, o sessione illeggibile.`;
 
 export async function main(argv, env = process.env) {
   const { opts } = parseArgs(argv);
@@ -423,13 +423,14 @@ export async function main(argv, env = process.env) {
   if (opts.help) { console.log(HELP); return 0; }
   const ws = resolve(opts.workspace || env.JVC_WORKSPACE || env.CLAUDE_PROJECT_DIR || process.cwd());
   try {
-    const { resolveSessionId, loadSession } = await import("../admin/session.mjs");
+    const { resolveSessionId, sessionForIsolation } = await import("../admin/session.mjs");
     if (opts.session != null && !isSafeSessionId(String(opts.session))) return fail(asJson, 1, `--session non valida: ${opts.session}`);
     let sid = opts.session ?? null;
     try { sid ??= resolveSessionId({ workspace: ws, arg: null, env }); } catch { /* nessuna sessione attiva */ }
     if (!sid) return fail(asJson, 1, "--session <sid> obbligatorio (nessuna sessione attiva)");
     let session = null;
-    try { session = loadSession(ws, sid).session ?? null; } catch { session = null; }
+    // perf-2: sessione illeggibile ⇒ rifiuto (exit 3), non «nessun cliente» (fail-closed, §46.4)
+    try { session = sessionForIsolation(ws, sid).session ?? null; } catch (e) { return fail(asJson, 3, e.message); }
     const customer = opts.customer ?? session?.customer;
     if (!customer) return fail(asJson, 1, "nessun cliente: --customer <C> o una sessione attiva");
     // ciclo 2 di bug fixing (10/12/2026, sessione reale dd99617c riusata da AVVA a ENEL): il puntatore indica il cliente

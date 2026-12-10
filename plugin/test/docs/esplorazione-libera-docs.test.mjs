@@ -7,8 +7,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "../helpers/hook-env.mjs";
+import { withRefs } from "../helpers/agents-md.mjs";
 
-const read = (p) => readFileSync(join(ROOT, p), "utf8");
+// perf-2 (punto 6): il corpo dello scope-expert rimanda a agent-references/scope-expert/ per le procedure rare: i controlli
+// leggono corpo + riferimenti (ciò che è vietato resta vietato anche nei riferimenti).
+const read = (p) => { const t = readFileSync(join(ROOT, p), "utf8"); const a = /^agents\/([a-z-]+)\.md$/.exec(p); return a ? withRefs(a[1], t) : t; };
 const FILES = ["commands/use.md", "commands/ops.md", "agents/scope-expert.md", "skills/agent-manager/SKILL.md", "docs/MANUAL.md",
   "MANUALE-UTENTE.md", "docs/GUIDA-PRIMO-USO.md", "README.md", "../README.md"];
 

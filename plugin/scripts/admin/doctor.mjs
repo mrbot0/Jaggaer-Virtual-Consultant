@@ -217,22 +217,29 @@ export async function checkAlm(c, xray, { network, fetcher }) {
   }
 }
 
+// perf-2: un session.json illeggibile non vale come «nessuna compensazione pendente» (prima saltato in silenzio, verde):
+// giallo da solo, accodato al rosso se ci sono anche compensazioni pendenti. Un session.json assente resta senza pendenze.
 export function checkCompensations(ws, custs, cur) {
   const pending = [];
+  const unreadable = [];
   for (const c of custs) {
     let dirs = [];
     try { dirs = readdirSync(join(ws, "customers", c, ".sessions"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { continue; }
     for (const sid of dirs) {
       if (sid === cur.sid && c === cur.customer) continue;
       let s;
-      try { s = readJson(join(ws, "customers", c, ".sessions", sid, "session.json")); } catch { continue; }
+      try { s = readJson(join(ws, "customers", c, ".sessions", sid, "session.json")); } catch (err) {
+        if (err?.code !== "ENOENT") unreadable.push(`${c}/${sid} (${String(err?.message ?? err).split("\n")[0].slice(0, 80)})`);
+        continue;
+      }
       const comps = Array.isArray(s?.pending?.compensations) ? s.pending.compensations : [];
       if (comps.length) pending.push(`${c}/${sid}: ${comps.map((x) => (typeof x === "string" ? x : x?.code ?? x?.id ?? `${x?.plan ?? "?"}#${x?.step ?? "?"}`)).join(", ")}`);
     }
   }
-  return pending.length
-    ? C("compensations", "red", `compensazioni pendenti di sessioni precedenti: ${pending.join(" · ")}`, "vc status → compensa tutto o lascia, prima di nuove operazioni (§58)")
-    : C("compensations", "green", "nessuna compensazione pendente di sessioni precedenti");
+  const unr = unreadable.length ? `session.json illeggibili (compensazioni non verificabili): ${unreadable.join(" · ")}` : "";
+  if (pending.length) return C("compensations", "red", `compensazioni pendenti di sessioni precedenti: ${pending.join(" · ")}${unr ? ` — ${unr}` : ""}`, "vc status → compensa tutto o lascia, prima di nuove operazioni (§58)");
+  if (unr) return C("compensations", "yellow", unr, "riparare o archiviare la sessione illeggibile, poi vc status per le compensazioni (§58)");
+  return C("compensations", "green", "nessuna compensazione pendente di sessioni precedenti");
 }
 
 export function checkProdRed(envDocs) {

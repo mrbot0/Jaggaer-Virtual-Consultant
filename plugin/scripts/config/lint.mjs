@@ -64,8 +64,9 @@ export function loadRules(ws, customer) {
 export const HELP = `uso: node scripts/config/lint.mjs --customer <C> (--baseline <file> | --env <id>) [--workspace <dir>] [--json]
 
 Regole RUL (product/ e cliente) valutate sulla baseline (--baseline o l'ultima dell'ambiente) → violazioni.
+Baseline illeggibili scartate o baseline parziale sono riportate in errors (partial: true).
 
-Exit code: 0 nessuna violazione · 1 argomenti non validi o baseline assente · 2 errore di sistema · 3 violazioni trovate.`;
+Exit code: 0 nessuna violazione · 1 argomenti non validi o baseline assente · 2 errore di sistema o esito parziale · 3 violazioni trovate.`;
 
 export function run(argv, env = process.env) {
   const { opts } = parseArgs(argv);
@@ -74,13 +75,18 @@ export function run(argv, env = process.env) {
   { const bad = confineInputs(opts, ["baseline"], { env }); if (bad) return fail(asJson, 1, bad); }
   if (!/^[A-Z0-9]{4}$/.test(opts.customer ?? "")) return fail(asJson, 1, "richiesto --customer <C>");
   const ws = resolve(opts.workspace || env.JVC_WORKSPACE || env.CLAUDE_PROJECT_DIR || process.cwd());
-  const file = opts.baseline ?? (ENV_ID.test(opts.env ?? "") ? latestBaseline(ws, opts.customer, opts.env) : null);
-  if (!file) return fail(asJson, 1, "richiesta --baseline <file> o --env <id> con una baseline catturata");
+  const errors = [];
+  const file = opts.baseline ?? (ENV_ID.test(opts.env ?? "") ? latestBaseline(ws, opts.customer, opts.env, { errors }) : null);
+  for (const e of errors) console.error(`config lint: baseline scartata ${e.file}: ${e.error}`);
+  if (!file) return fail(asJson, errors.length ? 2 : 1, `richiesta --baseline <file> o --env <id> con una baseline catturata${errors.length ? ` (${errors.length} baseline illeggibili scartate)` : ""}`);
   try {
     const rules = loadRules(ws, opts.customer);
-    const r = lint(loadBaseline(file), rules);
-    console.log(JSON.stringify({ ok: r.violations.length === 0, baseline: file, rules: rules.length, ...r }));
-    return r.violations.length ? 3 : 0;
+    const b = loadBaseline(file);
+    // perf-2: una baseline parziale (fonti illeggibili alla cattura) può nascondere violazioni: lo si dice
+    if (b.partial) errors.push({ file, error: "baseline parziale (fonti illeggibili alla cattura)" });
+    const r = lint(b, rules);
+    console.log(JSON.stringify({ ok: r.violations.length === 0 && !errors.length, ...(errors.length ? { partial: true, errors } : {}), baseline: file, rules: rules.length, ...r }));
+    return r.violations.length ? 3 : errors.length ? 2 : 0;
   } catch (err) { return fail(asJson, 2, `errore di sistema: ${err?.message ?? err}`); }
 }
 

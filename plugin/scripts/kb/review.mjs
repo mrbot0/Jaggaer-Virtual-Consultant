@@ -1,7 +1,7 @@
 // L'economia della revisione umana (§19.19): la risorsa più scarsa, spesa dove cambia le cose.
 //
 //   buildQueue({ db?, inboxRoot, scope?, seed = "jvc", sample = 0.05 }) → { strata: [{ stratum, why, items[] }], total }
-//     strati in ordine (tabella di §19.19):
+//     strati in ordine (tabella di §19.19), preceduti da «illeggibili» se un file di _inbox non si legge (perf-2):
 //       quarantena    item in quarantena per attributo critico mancante (F12 = quarantena, DB o _inbox/<scope>/digested)   tutti
 //       dt021         item ambigui su DT-021 (S vs C): decisioni DT-021 con esito ambiguo, o dt021: ambiguo nel digerito     tutti
 //       r3            soggetti con rischio R3 (F10)                                                                          tutti
@@ -33,7 +33,11 @@ export const VERBS = ["accept", "correct", "reject"];
 export const DEONTIC_BATCH = 10;
 export class ReviewError extends Error { constructor(m) { super(m); this.name = "ReviewError"; } }
 
-const readYamlDir = (dir, filter = () => true) => (existsSync(dir) ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f) && filter(f)).map((f) => { try { return YAML.parse(readFileSync(join(dir, f), "utf8")); } catch { return null; } }).filter(Boolean) : []);
+// perf-2: unreadable (facoltativo) raccoglie i file illeggibili ({ file, why }): prima sparivano dalla coda in silenzio,
+// cioè proprio gli item che un umano deve guardare per primi; buildQueue li mette nello strato «illeggibili».
+const readYamlDir = (dir, unreadable = null) => (existsSync(dir) ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).map((f) => {
+  try { return YAML.parse(readFileSync(join(dir, f), "utf8")); } catch (err) { unreadable?.push({ file: join(dir, f), why: `illeggibile: ${String(err?.message ?? err).split("\n")[0].slice(0, 160)}` }); return null; }
+}).filter(Boolean) : []);
 const order = (seed) => (a, b) => createHash("sha256").update(`${seed}|${a}`).digest("hex").localeCompare(createHash("sha256").update(`${seed}|${b}`).digest("hex"));
 
 function inboxScopes(inboxRoot, scope) {
@@ -51,13 +55,14 @@ export function buildQueue({ db = null, inboxRoot, scope = null, seed = "jvc", s
     }
   }
   const deontic = [];
+  const unreadable = [];
   for (const s of inboxScopes(inboxRoot, scope)) {
-    for (const it of readYamlDir(join(s.dir, "digested"))) {
+    for (const it of readYamlDir(join(s.dir, "digested"), unreadable)) {
       if (!it?.id) continue;
       items.set(it.id, { code: it.id, type: it.type ?? parseCode(it.id)?.type, facets: it.facets ?? {}, status: it.facets?.F12 ?? it.status ?? "digerito", dt021: it.dt021 ?? it.decisions?.["DT-021"] ?? null, missing: it.missing_critical ?? it.gaps ?? [], source: "_inbox" });
     }
-    for (const r of readYamlDir(join(s.dir, "residue"))) for (const e of r.entries ?? []) if (e.class === "ambiguous" && e.unit) deontic.push({ unit: e.unit, reason: e.reason, doc: r.doc, scope: s.scope });
-    for (const raw of readYamlDir(join(s.dir, "raw"))) for (const it of raw.items ?? []) if (it.residue?.class === "ambiguous" && !deontic.some((d) => d.unit === it.source_unit)) deontic.push({ unit: it.source_unit, reason: it.residue.reason, doc: raw.doc, scope: s.scope });
+    for (const r of readYamlDir(join(s.dir, "residue"), unreadable)) for (const e of r.entries ?? []) if (e.class === "ambiguous" && e.unit) deontic.push({ unit: e.unit, reason: e.reason, doc: r.doc, scope: s.scope });
+    for (const raw of readYamlDir(join(s.dir, "raw"), unreadable)) for (const it of raw.items ?? []) if (it.residue?.class === "ambiguous" && !deontic.some((d) => d.unit === it.source_unit)) deontic.push({ unit: it.source_unit, reason: it.residue.reason, doc: raw.doc, scope: s.scope });
   }
   const all = [...items.values()];
   const taken = new Set();
@@ -81,6 +86,7 @@ export function buildQueue({ db = null, inboxRoot, scope = null, seed = "jvc", s
     campione.push(...list.map((x) => x.code).sort(order(seed)).slice(0, n).map((code) => ({ code, type, why: `campione ${Math.round(sample * 100)} % (${type})` })));
   }
   const strata = [
+    ...(unreadable.length ? [{ stratum: "illeggibili", why: "file di _inbox illeggibili: il loro contenuto non è in nessun altro strato finché non si ripara", items: unreadable }] : []),
     { stratum: "quarantena", why: "item in quarantena per attributo critico mancante: senza di esso l'item non serve", items: quarantena },
     { stratum: "dt021", why: "item ambiguo su DT-021 (S vs C): un errore contamina il livello prodotto", items: dt021 },
     { stratum: "r3", why: "soggetti con rischio R3: il costo di un errore è alto", items: r3 },
@@ -88,7 +94,7 @@ export function buildQueue({ db = null, inboxRoot, scope = null, seed = "jvc", s
     { stratum: "deontiche", why: `unità ambiguous di regole deontiche, a lotti da ${DEONTIC_BATCH}`, batches },
     { stratum: "campione", why: "il resto dei digeriti: campione stratificato per tipo", items: campione },
   ];
-  return { seed, strata, total: quarantena.length + dt021.length + r3.length + ctr.length + deontic.length + campione.length };
+  return { seed, strata, total: unreadable.length + quarantena.length + dt021.length + r3.length + ctr.length + deontic.length + campione.length };
 }
 
 export function parseVerb(args, payload = null) {
@@ -146,9 +152,9 @@ const HELP = `uso: node scripts/kb/review.mjs queue --root <workspace> [--custom
 Coda stratificata della revisione umana (§19.19): quarantena, DT-021 ambigui, R3, CTR dello stesso cliente, unità
 deontiche ambigue a lotti da ${DEONTIC_BATCH}, campione del 5 % per tipo (seme deterministico). I verbi sono registrati in
 customers/<C>/reviews/<AAAA-MM>.jsonl (livello S: product/reviews/) e alimentano il tasso di accettazione al primo
-passaggio per tipo (stats).
+passaggio per tipo (stats). I file di _inbox illeggibili aprono la coda nello strato «illeggibili» (ok:false, partial:true).
 
-Exit code: 0 ok · 1 errore utente (verbo, codice, argomenti) · 2 errore di sistema.`;
+Exit code: 0 ok · 1 errore utente (verbo, codice, argomenti) · 2 errore di sistema o coda con file illeggibili.`;
 
 export function main(argv) {
   const [cmd, ...rest] = argv;
@@ -164,9 +170,12 @@ export function main(argv) {
       const db = existsSync(dbFile) ? openDb(dbFile, { createIfMissing: false }) : null;
       try {
         const q = buildQueue({ db, inboxRoot: paths.inboxRoot, scope: opts.scope ?? null, seed: opts.seed ?? "jvc" });
-        console.log(JSON.stringify(asJson ? { ok: true, ...q } : { ok: true, total: q.total, strata: q.strata.map((s) => ({ stratum: s.stratum, n: s.items?.length ?? s.batches.reduce((a, b) => a + b.length, 0) })) }));
+        const unr = q.strata.find((s) => s.stratum === "illeggibili")?.items ?? [];
+        for (const u of unr) console.error(`review queue: ${u.file}: ${u.why}`);
+        const head = unr.length ? { ok: false, partial: true } : { ok: true };
+        console.log(JSON.stringify(asJson ? { ...head, ...q } : { ...head, total: q.total, strata: q.strata.map((s) => ({ stratum: s.stratum, n: s.items?.length ?? s.batches.reduce((a, b) => a + b.length, 0) })) }));
+        return unr.length ? 2 : 0;
       } finally { db?.close(); }
-      return 0;
     }
     if (cmd === "stats") { console.log(JSON.stringify({ ok: true, ...stats(paths.reviews) })); return 0; }
     // WP10a giro 1 (minore 2): payload confinato al workspace (--root)

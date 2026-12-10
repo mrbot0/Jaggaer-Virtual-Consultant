@@ -305,9 +305,10 @@ export async function main(argv, env = process.env) {
   if (opts.help) { console.log(HELP); return 0; }
   const ws = resolve(opts.workspace || env.JVC_WORKSPACE || env.CLAUDE_PROJECT_DIR || process.cwd());
   try {
-    const { resolveSessionId, loadSession } = await import("../admin/session.mjs");
+    const { resolveSessionId, sessionForIsolation } = await import("../admin/session.mjs");
     let sc = null;
-    try { const sid = resolveSessionId({ workspace: ws, arg: opts.session, env }); sc = sid ? loadSession(ws, sid).session?.customer ?? null : null; } catch { sc = null; }
+    // perf-2: sessione risolta ma illeggibile ⇒ rifiuto (exit 3), non «nessun cliente» (fail-closed, §46.4)
+    try { sc = sessionForIsolation(ws, resolveSessionId({ workspace: ws, arg: opts.session, env })).session?.customer ?? null; } catch (e) { return fail(asJson, 3, e.message); }
     const customer = opts.customer ?? sc;
     if (sc && customer !== sc) return fail(asJson, 3, `--customer ${customer} diverso dal cliente della sessione (${sc})`);
     const scope = String(opts.scope ?? "").toUpperCase();

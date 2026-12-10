@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { chain } from "./chain.mjs";
-import { writeAnalysisItem, facetsFor, AnalysisError } from "./common.mjs";
+import { writeAnalysisItem, rewriteAnalysisItem, loadAnalysis, rootOf, facetsFor, AnalysisError } from "./common.mjs";
 import { REGISTRY } from "../kb/codes.mjs";
 import { parseArgs, fail } from "../lib/args.mjs";
 import { isMain } from "../lib/is-main.mjs";
@@ -51,24 +51,57 @@ export function playbookSteps(c) {
   return steps;
 }
 
-export function writePatterns(ws, customer, groups, { scope = "XSC", period = null } = {}) {
+// 10/12/2026 (perf-2, fallimenti silenziosi e doppioni): come per il BRF di `learn brief` (ciclo 3), il PAT è UNO per
+// firma del sintomo (signature.hash) e il PBK uno per PAT. Prima ogni `learn patterns --write` scriveva un PAT e un PBK
+// nuovi per ogni gruppo anche a dati invariati: i doppioni raddoppiavano le occorrenze contate da `learn brief` e il
+// suo top dei pattern. Ora: firma nuova ⇒ creato (revisione 1, SEQ dal DB, mai riusato); contenuto uguale ⇒ invariato
+// (nessuna scrittura); contenuto cambiato (ticket in più, catena diversa) ⇒ aggiornato nello stesso codice (revisione + 1).
+// I doppioni lasciati dalle versioni precedenti restano (nessuna cancellazione) e si riportano; vale il più recente.
+// Un gruppo che non si scrive (schema, confine dei domini) non ferma gli altri: va in errors.
+const PAT_KEYS = ["title", "summary", "signature", "symptom", "occurrences", "chain", "tickets", "modules", "period"];
+const PBK_KEYS = ["title", "summary", "pattern", "steps", "resolution", "confidence"];
+const same = (keys, a, b) => keys.every((k) => JSON.stringify(a?.[k] ?? null) === JSON.stringify(b?.[k] ?? null));
+
+function upsert(ws, customer, scope, type, existing, content, keys, now) {
+  if (!existing) return { ...writeAnalysisItem(ws, { level: "C", customer, scope, type }, (code) => ({ ...content(code), revision: 1 })), status: "creato" };
+  const code = existing.id;
+  const next = content(code);
+  if (same(keys, existing, next)) return { code, obj: existing, status: "invariato" };
+  const rev = (Number.isInteger(existing.revision) ? existing.revision : 1) + 1;
+  return { ...rewriteAnalysisItem(ws, { level: "C", customer, scope: code.split(".")[2], type }, { ...next, revision: rev, revised_at: now.toISOString() }), status: "aggiornato" };
+}
+
+export function writePatterns(ws, customer, groups, { scope = "XSC", period = null, errors = null, now = new Date() } = {}) {
+  const root = rootOf(ws, "C", customer);
+  const pats = new Map();
+  const dupPat = new Map();
+  for (const o of loadAnalysis(root, "PAT")) { const h = o.signature?.hash; if (!h) continue; if (pats.has(h)) dupPat.set(h, [...(dupPat.get(h) ?? []), pats.get(h).id]); pats.set(h, o); }
+  const pbks = new Map();
+  for (const o of loadAnalysis(root, "PBK")) if (o.pattern) pbks.set(o.pattern, o);
   const written = [];
   for (const g of groups) {
-    const sc = g.tickets.find((t) => REGISTRY.scopes.includes(t.scope))?.scope ?? scope;
-    const pat = writeAnalysisItem(ws, { level: "C", customer, scope: sc, type: "PAT" }, (code) => ({
-      id: code, type: "PAT", title: `Pattern: ${g.chain.symptom.value ?? g.signature.message}`.slice(0, 140),
-      summary: `${g.count} ticket con la stessa firma del sintomo${g.signature.module ? ` nel modulo ${g.signature.module}` : ""}${g.signature.error_code ? ` (${g.signature.error_code})` : ""}.`,
-      facets: facetsFor("PAT"), sources: [{ tickets: g.count, import: "learn tickets" }],
-      signature: g.signature, symptom: g.chain.symptom.value ?? g.signature.message, occurrences: g.count, chain: g.chain,
-      tickets: g.tickets.map((t) => t.id).filter((x) => /^TKT-[0-9a-f]{10}$/.test(x)), ...(period ? { period } : {}),
-      modules: [...new Set(g.tickets.map((t) => t.module).filter(Boolean))],
-    }));
-    const pbk = writeAnalysisItem(ws, { level: "C", customer, scope: sc, type: "PBK" }, (code) => ({
-      id: code, type: "PBK", title: `Playbook: ${g.chain.symptom.value ?? g.signature.message}`.slice(0, 140),
-      summary: `Passi per riconoscere e risolvere il pattern ${pat.code}.`, facets: facetsFor("PBK"), sources: [{ pattern: pat.code }],
-      pattern: pat.code, steps: playbookSteps(g.chain), resolution: g.chain.resolution.value, confidence: g.chain.confidence,
-    }));
-    written.push({ pattern: pat.code, playbook: pbk.code, count: g.count, scope: sc });
+    try {
+      const sc = g.tickets.find((t) => REGISTRY.scopes.includes(t.scope))?.scope ?? scope;
+      const prev = pats.get(g.signature.hash) ?? null;
+      const patScope = prev ? prev.id.split(".")[2] : sc;
+      const pat = upsert(ws, customer, patScope, "PAT", prev, (code) => ({
+        id: code, type: "PAT", title: `Pattern: ${g.chain.symptom.value ?? g.signature.message}`.slice(0, 140),
+        summary: `${g.count} ticket con la stessa firma del sintomo${g.signature.module ? ` nel modulo ${g.signature.module}` : ""}${g.signature.error_code ? ` (${g.signature.error_code})` : ""}.`,
+        facets: facetsFor("PAT"), sources: [{ tickets: g.count, import: "learn tickets" }],
+        signature: g.signature, symptom: g.chain.symptom.value ?? g.signature.message, occurrences: g.count, chain: g.chain,
+        tickets: g.tickets.map((t) => t.id).filter((x) => /^TKT-[0-9a-f]{10}$/.test(x)), ...(period ? { period } : {}),
+        modules: [...new Set(g.tickets.map((t) => t.module).filter(Boolean))],
+      }), PAT_KEYS, now);
+      const pbk = upsert(ws, customer, patScope, "PBK", pbks.get(pat.code) ?? null, (code) => ({
+        id: code, type: "PBK", title: `Playbook: ${g.chain.symptom.value ?? g.signature.message}`.slice(0, 140),
+        summary: `Passi per riconoscere e risolvere il pattern ${pat.code}.`, facets: facetsFor("PBK"), sources: [{ pattern: pat.code }],
+        pattern: pat.code, steps: playbookSteps(g.chain), resolution: g.chain.resolution.value, confidence: g.chain.confidence,
+      }), PBK_KEYS, now);
+      written.push({ pattern: pat.code, playbook: pbk.code, count: g.count, scope: patScope, status: pat.status, playbook_status: pbk.status, ...(dupPat.has(g.signature.hash) ? { duplicates: dupPat.get(g.signature.hash) } : {}) });
+    } catch (err) {
+      if (!errors) throw err;
+      errors.push({ signature: g.signature.hash, symptom: String(g.chain?.symptom?.value ?? g.signature.message ?? "").slice(0, 80), code: err instanceof AnalysisError ? err.code : 2, error: String(err?.message ?? err).split("\n")[0].slice(0, 200) });
+    }
   }
   return written;
 }
@@ -83,9 +116,12 @@ function latestImport(ws, customer) {
 export const HELP = `uso: learn patterns --customer <C> [--input <import.json>] [--min 2] [--scope S] [--write] [--workspace <dir>] [--json]
 
 Raggruppa i ticket importati (learn tickets --write; default: l'ultima importazione) per firma del sintomo, calcola la
-catena causale a 4 livelli e, con --write, scrive un PAT e un PBK per gruppo (≥ --min ticket) in customers/<C>/analysis/.
+catena causale a 4 livelli e, con --write, scrive un PAT e un PBK per gruppo (≥ --min ticket) in customers/<C>/analysis/:
+uno per firma del sintomo — rieseguito, invariato se il contenuto è lo stesso, aggiornato (revisione + 1) se è cambiato.
+Un gruppo che non si scrive non ferma gli altri (errors, ok:false, partial:true).
 
-Exit code: 0 ok · 1 errore d'uso · 2 errore di sistema · 3 confine dei domini violato.`;
+Exit code: 0 ok · 1 errore d'uso · 2 errore di sistema o gruppi in errore · 3 confine dei domini violato (tutti i
+gruppi in errore lo violano).`;
 
 export function run(argv, env = process.env) {
   const { opts } = parseArgs(argv, { flags: ["write"] });
@@ -100,9 +136,11 @@ export function run(argv, env = process.env) {
   try { data = JSON.parse(readFileSync(file, "utf8")); } catch (e) { return fail(asJson, 1, `importazione illeggibile: ${e.message}`); }
   try {
     const groups = clusterTickets(data.tickets ?? [], { min: opts.min ? Number(opts.min) : MIN_SIZE });
-    const written = opts.write ? writePatterns(ws, opts.customer, groups, { scope: opts.scope ?? "XSC" }) : [];
-    console.log(JSON.stringify({ ok: true, tickets: (data.tickets ?? []).length, groups: groups.map((g) => ({ signature: g.signature, count: g.count, chain: g.chain })), written }));
-    return 0;
+    const errors = [];
+    const written = opts.write ? writePatterns(ws, opts.customer, groups, { scope: opts.scope ?? "XSC", errors }) : [];
+    for (const e of errors) console.error(`learn patterns: gruppo ${e.signature} non scritto: ${e.error}`);
+    console.log(JSON.stringify({ ok: !errors.length, ...(errors.length ? { partial: true, errors } : {}), tickets: (data.tickets ?? []).length, groups: groups.map((g) => ({ signature: g.signature, count: g.count, chain: g.chain })), written }));
+    return errors.length ? (errors.every((e) => e.code === 3) ? 3 : 2) : 0;
   } catch (err) {
     if (err instanceof AnalysisError) return fail(asJson, err.code, err.message);
     return fail(asJson, 2, `errore di sistema: ${err?.message ?? err}`);

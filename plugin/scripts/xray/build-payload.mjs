@@ -14,11 +14,11 @@
 //   - evidenze (DT-009, evidence/select.mjs): solo il sink xray (pubblicabili, profilo strict, al più attachments_cap per
 //     caso, i failure per primi), SUL PASSO (steps[n-1].evidence), citate per file (materializzate all'invio).
 //   Scrive customers/<C>/runs/<RUN>/xray-payload.json: { run, customer, generated_at, executions: { <SCOPE>: { execution,
-//   results, cases[], defects_suggested[] } }, skipped[], warnings[] }.
+//   results, cases[], defects_suggested[] } }, skipped[], warnings[], errors[]? } (errors: letture non riuscite).
 //
 // CLI: node scripts/xray/build-payload.mjs --run <RUN> [--scope S] [--outcomes <file.yaml>] [caso=ESITO[@passo]…]
 //      [--customer C] [--workspace <dir>] [--json]
-// Exit: 0 ok · 1 argomenti o configurazione · 2 errore di sistema.
+// Exit: 0 ok · 1 argomenti o configurazione · 2 errore di sistema o payload parziale (errors).
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, resolve as resolvePath, extname } from "node:path";
 import YAML from "yaml";
@@ -67,25 +67,35 @@ function caseFile(ws, customer, scope, caseId) {
   return existsSync(f) ? readYaml(f) : null;
 }
 
+// 10/12/2026 (perf-2, fallimenti silenziosi): → { map, error }. Prima un DB illeggibile valeva come «nessun RPT» (Map
+// vuota) e l'esito ricadeva su results (green ⇒ SUCCESS ⇒ PASSED) anche se l'RPT diceva ERROR-BLOCKING: un Defect perso.
+// Ora l'errore è riportato e i casi senza esito esplicito vanno TODO (non classificati), mai PASSED per ripiego.
 async function reportOutcomes(ws, customer, run) {
   const f = join(ws, "customers", customer, "knowledge.db");
-  if (!existsSync(f)) return new Map();
+  if (!existsSync(f)) return { map: new Map(), error: null };
   try {
     const { openDb } = await import("../kb/db.mjs");
-    const db = openDb(f);
+    const db = openDb(f, { createIfMissing: false });
     try {
       const rows = db.prepare("select plan, outcome, code, created_at from reports where kind = 'test' and run = ? order by created_at").all(run);
-      return new Map(rows.filter((r) => r.plan).map((r) => [r.plan, { outcome: r.outcome, report: r.code }]));
+      return { map: new Map(rows.filter((r) => r.plan).map((r) => [r.plan, { outcome: r.outcome, report: r.code }])), error: null };
     } finally { db.close(); }
-  } catch { return new Map(); }
+  } catch (err) {
+    // una tabella reports assente (DB senza RPT) è «nessun RPT», come prima
+    if (/no such table:\s*reports/i.test(String(err?.message ?? ""))) return { map: new Map(), error: null };
+    return { map: new Map(), error: `RPT di test illeggibili (customers/${customer}/knowledge.db, tabella reports): ${String(err?.message ?? err).split("\n")[0].slice(0, 160)} — esiti senza --outcomes pubblicati come TODO` };
+  }
 }
 
-// Primo passo divergente del piano nei checkpoint del run (sorpresa, stop o divergenze).
-function failingStepFromCheckpoints(runDir, planId) {
+// Primo passo divergente del piano nei checkpoint del run (sorpresa, stop o divergenze). Checkpoint illeggibili in unreadable.
+function failingStepFromCheckpoints(runDir, planId, unreadable = []) {
   const d = join(runDir, "checkpoints");
   if (!existsSync(d)) return null;
-  const bad = readdirSync(d).filter((f) => /^\d+\.json$/.test(f)).map((f) => readJson(join(d, f)))
-    .filter((c) => c?.plan_id === planId && (c.stop || c.status === "surprise" || (c.divergences ?? []).length)).map((c) => c.step).filter(Number.isInteger);
+  const cps = [];
+  for (const f of readdirSync(d).filter((x) => /^\d+\.json$/.test(x))) {
+    try { cps.push(JSON.parse(readFileSync(join(d, f), "utf8"))); } catch { unreadable.push(`checkpoints/${f}`); }
+  }
+  const bad = cps.filter((c) => c?.plan_id === planId && (c.stop || c.status === "surprise" || (c.divergences ?? []).length)).map((c) => c.step).filter(Number.isInteger);
   return bad.length ? Math.min(...bad) : null;
 }
 
@@ -97,9 +107,15 @@ export async function buildPayload(ws, { customer, run, scope = null, outcomes =
   const casesDir = join(runDir, "cases");
   if (!existsSync(casesDir)) throw new XrayError(1, `nessun caso nel run: runs/${run}/cases/ assente`);
   const selection = selectEvidence(ws, { customer, run, xrayCap: cfg.attachments_cap ?? 5 });
-  const fromDb = await reportOutcomes(ws, customer, run);
+  const rpt = await reportOutcomes(ws, customer, run);
+  const fromDb = rpt.map;
   const warnings = [];
   const skipped = [];
+  // perf-2: errori di lettura che cambiano il payload (esiti, evidenze, passi del fallimento) — nel file e in uscita
+  const errors = [];
+  if (rpt.error) errors.push(rpt.error);
+  for (const e of selection.errors ?? []) errors.push(`evidenze: ${e.file}: ${e.error}`);
+  const unreadableCps = [];
   const executions = {};
   const cases = readdirSync(casesDir, { withFileTypes: true }).filter((d) => d.isDirectory() && CASE_RE.test(d.name)).map((d) => d.name).sort();
   for (const c of readdirSync(casesDir, { withFileTypes: true }).filter((d) => d.isDirectory() && !CASE_RE.test(d.name))) warnings.push(`cartella non riconosciuta come caso NRT: cases/${c.name}`);
@@ -119,17 +135,21 @@ export async function buildPayload(ws, { customer, run, scope = null, outcomes =
     // esito
     let outcome = exp.outcome ?? null; let source = outcome ? "esplicito" : null; let reason = exp.reason ?? null;
     if (!outcome && plan?.plan_id && fromDb.has(plan.plan_id)) { outcome = fromDb.get(plan.plan_id).outcome; source = `RPT ${fromDb.get(plan.plan_id).report}`; }
-    if (!outcome && plan?.plan_id) {
-      const r = readYaml(join(runDir, "results", `${plan.plan_id}.yaml`));
+    if (!outcome && plan?.plan_id && rpt.error) { source = "RPT illeggibili"; warnings.push(`${caseId}: RPT illeggibili, esito non determinabile senza --outcomes: pubblicato come TODO`); }
+    else if (!outcome && plan?.plan_id) {
+      const rf = join(runDir, "results", `${plan.plan_id}.yaml`);
+      const r = readYaml(rf);
       if (String(r?.status ?? "").toLowerCase() === "green") { outcome = "SUCCESS"; source = "results (green)"; }
       else if (r?.status) warnings.push(`${caseId}: esito del piano ${r.status} non classificato (build-report --kind test o --outcomes): pubblicato come TODO`);
+      else if (!r && existsSync(rf)) errors.push(`${caseId}: results/${plan.plan_id}.yaml illeggibile: pubblicato come TODO`);
     }
+    if (existsSync(join(casesDir, caseId, "plan.json")) && !plan) errors.push(`${caseId}: plan.json illeggibile: passi ed esito dal piano non determinabili`);
     if (!outcome) { source = source ?? "nessuno"; if (!plan?.plan_id) warnings.push(`${caseId}: plan.json assente o senza plan_id`); }
     const status = !outcome ? "TODO" : outcome === "ERROR-ENVIRONMENT" ? (cfg.statuses?.error_environment ?? "ABORTED") : toXrayStatus(outcome);
     if (status === "FAILED" && outcome === "ERROR-ENVIRONMENT") throw new XrayError(2, "invariante violata: ERROR-ENVIRONMENT mai FAILED");
     // passo del fallimento
     const ev = selection.cases[caseId]?.xray ?? [];
-    const failing = status === "PASSED" || status === "TODO" ? null : exp.step ?? ev.find((e) => e.kind === "failure" && Number.isInteger(e.step))?.step ?? failingStepFromCheckpoints(runDir, plan?.plan_id) ?? null;
+    const failing = status === "PASSED" || status === "TODO" ? null : exp.step ?? ev.find((e) => e.kind === "failure" && Number.isInteger(e.step))?.step ?? failingStepFromCheckpoints(runDir, plan?.plan_id, unreadableCps) ?? null;
     const n = Math.max(steps.length, ...ev.map((e) => (Number.isInteger(e.step) ? e.step : 0)));
     const stepResults = Array.from({ length: n }, (_, i) => ({ status: status === "PASSED" ? "PASSED" : status === "TODO" || failing == null ? "TODO" : i + 1 < failing ? "PASSED" : i + 1 === failing ? status : "TODO" }));
     const testLevel = [];
@@ -173,7 +193,8 @@ export async function buildPayload(ws, { customer, run, scope = null, outcomes =
     all = { ...others, ...executions };
     allSkipped = [...(Array.isArray(prev?.skipped) ? prev.skipped.filter((x) => CASE_RE.exec(String(x?.case ?? ""))?.[2] !== scope) : []), ...skipped];
   }
-  const doc = { run, customer, generated_at: now.toISOString(), executions: all, skipped: allSkipped, warnings };
+  for (const f of [...new Set(unreadableCps)]) errors.push(`${f} illeggibile: passo del fallimento forse non determinato`);
+  const doc = { run, customer, generated_at: now.toISOString(), executions: all, skipped: allSkipped, warnings, ...(errors.length ? { errors } : {}) };
   writeFileAtomic(payloadFile(ws, customer, run), `${JSON.stringify(doc, null, 2)}\n`);
   return { file: `runs/${run}/xray-payload.json`, ...doc };
 }
@@ -190,9 +211,10 @@ const HELP = `uso: node scripts/xray/build-payload.mjs --run <RUN> [--scope S] [
 Payload nativo di Xray dal dossier del run: una Test Execution per run e per scope, stati da §29.9 (errore atteso ⇒
 PASSED; ERROR-ENVIRONMENT ⇒ ABORTED/TODO, mai FAILED), evidenze DT-009 strict sul passo. Scrive
 customers/<C>/runs/<RUN>/xray-payload.json. Esiti espliciti: file YAML { <caso>: ESITO | { outcome, step, test_key } }
-o posizionali NRT.<C>.<S>.<G>.<SEQ>=ESITO[@passo].
+o posizionali NRT.<C>.<S>.<G>.<SEQ>=ESITO[@passo]. Errori di lettura (RPT, piani, checkpoint, evidenze) in errors:
+payload scritto comunque, casi senza esito determinabile TODO (ok:false, partial:true, exit 2).
 
-Exit code: 0 ok · 1 argomenti o configurazione · 2 errore di sistema.`;
+Exit code: 0 ok · 1 argomenti o configurazione · 2 errore di sistema o payload parziale.`;
 
 export async function run(argv, env = process.env) {
   const { opts, positional } = parseArgs(argv);
@@ -206,10 +228,12 @@ export async function run(argv, env = process.env) {
     const outcomes = parseOutcomes({ file: opts.outcomes ? resolvePath(ws, opts.outcomes) : null, pairs: kv(positional) });
     const doc = await buildPayload(ws, { customer, run: opts.run, scope: opts.scope ?? null, outcomes });
     const s = summary(doc);
-    console.log(asJson ? JSON.stringify({ ok: true, file: doc.file, executions: s, skipped: doc.skipped, warnings: doc.warnings })
+    const errors = doc.errors ?? [];
+    for (const e of errors) console.error(`build-payload: ${e}`);
+    console.log(asJson ? JSON.stringify({ ok: !errors.length, ...(errors.length ? { partial: true, errors } : {}), file: doc.file, executions: s, skipped: doc.skipped, warnings: doc.warnings })
       : [`${doc.file}`, ...s.map((x) => `  ${x.scope}: ${x.tests} test (${Object.entries(x.statuses).map(([k, v]) => `${k} ${v}`).join(" · ")}), ${x.evidence} evidenze sul passo, piano ${x.testPlanKey ?? "—"}`),
-        ...doc.skipped.map((x) => `  saltato ${x.case}: ${x.reason}`), ...doc.warnings.map((w) => `  avviso: ${w}`)].join("\n"));
-    return 0;
+        ...doc.skipped.map((x) => `  saltato ${x.case}: ${x.reason}`), ...doc.warnings.map((w) => `  avviso: ${w}`), ...errors.map((e) => `  errore: ${e}`)].join("\n"));
+    return errors.length ? 2 : 0;
   } catch (err) { return failWith(asJson, err); }
 }
 

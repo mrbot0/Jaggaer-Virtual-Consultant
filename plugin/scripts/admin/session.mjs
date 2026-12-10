@@ -49,6 +49,19 @@ export function loadSession(ws, sid) {
   return { pointer, session: parseSessionText(readFileSync(file, "utf8"), { customer: pointer.customer, sid }), file };
 }
 
+// perf-2: lettura della sessione per un controllo d'isolamento del cliente (§46.4). Nessuna sessione risolta ⇒ come prima
+// (nessun vincolo dalla sessione); sessione risolta ma illeggibile (puntatore o session.json corrotto) ⇒ errore con code 3:
+// il cliente non è verificabile, quindi si rifiuta (fail-closed) invece di trattarla come «nessuna sessione».
+export class SessionIsolationError extends Error {
+  constructor(message) { super(message); this.name = "SessionIsolationError"; this.code = 3; }
+}
+export function sessionForIsolation(ws, sid) {
+  if (!sid) return { pointer: null, session: null, file: null };
+  try { return loadSession(ws, sid); } catch (err) {
+    throw new SessionIsolationError(`sessione ${sid} illeggibile (${String(err?.message ?? err).split("\n")[0].slice(0, 160)}): isolamento del cliente non verificabile, operazione rifiutata (§46.4) — riparare la sessione (health-keeper) o reimpostarla con use`);
+  }
+}
+
 // Valida PRIMA di scrivere; poi tmp + rename nella stessa cartella.
 export function saveSession(file, session) {
   const obj = { ...session, updated_at: new Date().toISOString() };

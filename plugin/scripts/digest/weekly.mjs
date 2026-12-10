@@ -97,7 +97,9 @@ export async function weekly({ ws, now = new Date(), env = process.env, customer
         outcomeRates[tok(c)] = Object.fromEntries(tables.map((t) => [t, rates(db, { table: t })]));
         if (tables.length) {
           const r = calibrate(db, { outDir: join(ws, "customers", c, "digest", week.id, "calibration"), at: now.toISOString() });
-          for (const p of r.proposals) calibration.push({ ...p, customer: tok(c), supporting_decs: p.supporting_decs.map((x) => ps.text(x)), file: undefined, filters: undefined });
+          for (const p of r.proposals) calibration.push({ ...p, customer: tok(c), supporting_decs: p.supporting_decs.map((x) => ps.text(x)), file: undefined, filters: undefined, excluded: p.excluded ? p.excluded.length : undefined });
+          // perf-2: le tabelle in errore nella calibrazione di questo cliente sono tracciate (pseudonimizzate), le altre proseguono
+          for (const e of r.errors ?? []) errors.push({ customer: tok(c), step: `calibrazione ${e.table}`, error: ps.text(e.error) });
         }
       } catch (err) { errors.push({ customer: tok(c), step: "esiti e calibrazione", error: ps.text(String(err?.message ?? err)) }); }
       finally { try { db?.close(); } catch { /* già chiuso */ } }

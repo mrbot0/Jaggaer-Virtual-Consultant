@@ -10,7 +10,8 @@ import { join } from "node:path";
 // WP10b (carry permanente): agents/ e skills/ — le definizioni orientano l'uso degli strumenti dei sub-agenti
 // Revisione finale: commands/ (i comandi dicono al manager quali script e agenti chiamare), product/ (bootstrap S letto
 // dagli script), clusters/ e, fra i file, le dipendenze fissate (package.json, package-lock.json)
-export const SCOPE_DIRS = ["hooks", "scripts", "decision-tables", "strategies", "policy", "schemas", "mcp", "templates", "agents", "skills", "commands", "product", "clusters"];
+// perf-2: agent-references/ — procedure degli agenti lette su richiesta dal loro corpo: orientano gli strumenti come agents/
+export const SCOPE_DIRS = ["hooks", "scripts", "decision-tables", "strategies", "policy", "schemas", "mcp", "templates", "agents", "agent-references", "skills", "commands", "product", "clusters"];
 // WP09c: NETWORK.md sotto integrità (doctor --network ne legge le categorie e gli host dell'allow-list)
 export const SCOPE_FILES = [".mcp.json", ".claude-plugin/plugin.json", "NETWORK.md", "package.json", "package-lock.json"];
 export const MANIFEST = "integrity.json";
