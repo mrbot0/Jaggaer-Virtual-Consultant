@@ -8,7 +8,36 @@ marketplace installato ha una versione più nuova di quella in uso.
 
 ## 3.3.0 — 2026-12-10
 
-- branch `fix/ingestione-digestione`: da completare con le modifiche del rilascio.
+Revisione di ingestione e digestione provata end-to-end su documenti ENEL, più quattro cicli di bug fixing, uniti nel
+ramo `fix/ingestione-digestione`.
+
+- **Ingestione e digestione** (ciclo 1, 13 documenti ENEL: T0 → T1 → T2 → ammissione → reindex → find):
+  - e-mail Outlook `.msg` lette (mittente, destinatari, data, oggetto, corpo da testo, HTML o RTF compresso; allegati
+    elencati); entità HTML (`&egrave;`) decodificate; oggetti citati su più righe non più spezzati;
+  - redazione: «Basic requirements» non diventa più «Basic [segreto]» (solo valori con forma di credenziale, sulla
+    stessa riga);
+  - file da 0 byte: residuo «file vuoto», non duplicato; requisiti e specifiche classificati doc-progetto;
+  - back-check rilegge anche INV e GLS (un INV inventato ora è bloccato); `digest-plan` legge l'etichetta dalla bozza;
+  - reindex dopo una copia del workspace non riallinea più `updated_at` (migrazione `0010-index-files.sql`);
+  - xlsx grandi: da 136 s a 46 s, uscita identica.
+- **Browser, esplorazione e guard** (ciclo 2, replay di 7743 chiamate reali AVVA/ENEL):
+  - uscita di uno script del plugin rediretta su file ammessa (il bersaglio si controlla come una scrittura);
+  - «Clear» non è più una cancellazione da solo; snapshot di Chrome DevTools MCP 1.11–1.16 letti;
+  - `env-check` con URL o titoli fra virgolette con `? & ( ) ' ,` non più negato; in esplorazione si legge tutto `product/`;
+  - `atlas-build` su sessione riusata da un cliente all'altro non esce più con 3; cache dei SEL (ripetizione da 79 s a
+    37 s, indice da 17–34 s a 3,5 s).
+- **Sessione, NRT, ALM e lezioni** (ciclo 3):
+  - `learn brief` non crea più duplicati; codice SES nell'header del prompt e nelle lezioni, validazione tollerante e
+    tracciata;
+  - tornando su un cliente nella stessa sessione si azzera lo stato rimasto (ambiente, browser, cross-read, esplorazione);
+  - `verify` con pubblicazione in coda offline: exit 0, scope in coda in `queued` (`complete`/`verified` false); un
+    Defect in coda non conta come esecuzione;
+  - nuovo `scripts/run/release-delta.mjs` per `releases/<R>/delta.yaml`; `select-suite` lo copia nel run.
+- **Coerenza e fallimenti silenziosi** (ciclo 4):
+  - test permanente `test/docs/cli-coerenza.test.mjs`: invocazioni di agenti, comandi, skill e manuali confrontate con
+    gli script reali (script, sotto-comandi, opzioni, tabelle DT, agenti);
+  - errori non più inghiottiti in compensazioni, promozione, checks-run, lifecycle, weekly, retention, purge, Defect,
+    build-payload, units e reindex: si prosegue con il resto, l'errore è tracciato, l'esito parziale esce con 2.
 
 ## 3.2.0 — 2026-11-19
 
