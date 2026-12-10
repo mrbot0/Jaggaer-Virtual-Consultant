@@ -40,7 +40,12 @@ export const KEEPER_AGENTS = new Set(["workspace-manager", "health-keeper"]);
 function freeCell(ctx, p) {
   // agenti di manutenzione: il cliente attivo e product/ (senza cliente attivo: tutto il workspace, per generarlo)
   if (KEEPER_AGENTS.has(pluginAgentType(ctx.input?.agent_type))) return !ctx.customerLc || p === `customers/${ctx.customerLc}` || p.startsWith(`customers/${ctx.customerLc}/`) || p === "product" || p.startsWith("product/");
-  return allows(ctx.session, "celle_cliente") && !!ctx.customerLc && (p === `customers/${ctx.customerLc}` || p.startsWith(`customers/${ctx.customerLc}/`));
+  if (!allows(ctx.session, "celle_cliente")) return false;
+  // ciclo 2 di bug fixing (10/12/2026, chiamate reali: config-designer della cella SRC su product/kb/scopes/ADM): in
+  // esplorazione anche la conoscenza di prodotto di ogni scope (non è di un cliente). Le scritture in product/** le nega
+  // WRITE_DENY prima di arrivare qui (strumenti di file e shell): l'eccezione vale di fatto solo per la lettura.
+  if (p === "product" || p.startsWith("product/")) return true;
+  return !!ctx.customerLc && (p === `customers/${ctx.customerLc}` || p.startsWith(`customers/${ctx.customerLc}/`));
 }
 
 // WP10b (ruling del controller 2): lettura trasversale concessa dalla sessione principale in session.cross_read

@@ -77,10 +77,11 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
       node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/retry-queued.mjs" --customer <C> --json
 
   `--dry-run`: aggiungi `--dry-run` alla prima (solo il payload). Jira irraggiungibile ⇒ coda offline, exit 0: la run non
-  fallisce; più tardi `--retry-queued` (la terza). La verifica (la seconda) verifica gli scope pubblicati e riporta quelli
-  ancora in coda in `queued` con `complete: false`, exit 0: dillo all'utente e riesegui verify dopo il retry. Exit 3 con `failed`: quegli scope non sono pubblicati (motivo
-  nell'esito dello scope), gli altri sì — riportalo e, corretta la causa, ripeti la prima con `--scope <S>`. Le
-  credenziali restano nelle variabili d'ambiente: mai stamparle.
+  fallisce; più tardi `--retry-queued` (la terza), poi di nuovo la seconda. La verifica (la seconda) verifica gli scope
+  pubblicati e riporta quelli ancora in coda in `queued` con `complete: false` e `verified: false` (tutto in coda:
+  `status: "in coda"`), exit 0: riportalo così, mai come verificato, e riesegui verify dopo il retry. Exit 3 con
+  `failed`: quegli scope non sono pubblicati (motivo nell'esito dello scope), gli altri sì — riportalo e, corretta la
+  causa, ripeti la prima con `--scope <S>`. Le credenziali restano nelle variabili d'ambiente: mai stamparle.
 - `report [<RUN>]` — report di test (RPT, §29.8): verdetto per scope, fallimenti con classificazione e azione:
 
       node "${CLAUDE_PLUGIN_ROOT}/scripts/report/build-report.mjs" --kind test --run <RUN> --payload-file customers/<C>/.sessions/<sessione>/report.yaml --json

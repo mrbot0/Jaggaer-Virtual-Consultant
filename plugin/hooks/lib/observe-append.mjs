@@ -86,6 +86,8 @@ export async function buildObservation({ ws, customer, session, call, state, res
   // della pagina, conteggi dei ref) resta com'è: un suo guasto fa fallire l'hook (marcatore aperto, nessun legame).
   const soft = [];
   const tryOr = (f, fb, what) => { try { return f(); } catch (err) { soft.push(`${what} (${String(err?.message ?? err).slice(0, 80)})`); return fb; } };
+  // ciclo 2: formato dello snapshot letto al meglio (codifiche sperimentali di DevTools) ⇒ avviso tracciato
+  for (const w of page?.warnings ?? []) soft.push(String(w).slice(0, 160));
   let cmp = null;
   let cfgObject = null;
   if (hasPage && kind === "snapshot" && ap) try {

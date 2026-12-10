@@ -4,8 +4,9 @@
 // (getExecution dell'adattatore).
 //
 // CLI: node scripts/xray/verify.mjs --run <RUN> [--scope S] [--customer C] [--workspace <dir>] [--json]
-// Exit: 0 coerente (anche con scope ancora in coda offline: `queued`, complete:false) · 1 argomenti, configurazione o nulla
-//       di pubblicato né in coda · 2 errore di sistema · 3 differenze o esecuzione illeggibile.
+// Exit: 0 coerente, anche con scope ancora in coda offline (`queued`, complete:false; tutto in coda: status "in coda",
+//       verified false) · 1 argomenti, configurazione o nulla di pubblicato né in coda · 2 errore di sistema · 3
+//       differenze o esecuzione illeggibile.
 import { parseArgs } from "../lib/args.mjs";
 import { isMain } from "../lib/is-main.mjs";
 import { readPayload, readPublished } from "../../mcp/alm-server/queue.mjs";
@@ -47,6 +48,10 @@ export async function verify(c, { run, scope = null }) {
   for (const e of pending) if (!verifiedScopes.has(e.scope)) queuedBy.set(e.scope ?? "?", [...(queuedBy.get(e.scope ?? "?") ?? []), e.id]);
   const queued = [...queuedBy].sort(([a], [b]) => String(a).localeCompare(String(b))).map(([S, ids]) => ({ scope: S, entries: ids.length, ids }));
   if (!scopes.length && !queued.length) throw new XrayError(1, `nulla di pubblicato per ${run}${scope ? ` (scope ${scope})` : ""}: xray publish prima`);
+  // ciclo 2 (stesso difetto, unito al ciclo 3): esito esplicito per il flusso di /nrt push-xray, che esegue verify subito
+  // dopo publish — status («in coda» se nulla è ancora verificabile), verified (mai true con scope in coda) e il passo
+  // successivo in `next`.
+  const next = `retry-queued quando Jira/Xray tornano raggiungibili, poi verify --run ${run}${scope ? ` --scope ${scope}` : ""}`;
   const out = [];
   if (scopes.length) {
     if (typeof c.adapter.getExecution !== "function") throw new XrayError(1, "l'adattatore non legge le esecuzioni");
@@ -58,19 +63,22 @@ export async function verify(c, { run, scope = null }) {
       out.push({ scope: S, execution_key: p.execution_key, ok: mismatches.length === 0, tests: expected.tests.length, mismatches });
     }
   }
-  return { run, ok: out.every((x) => x.ok), complete: queued.length === 0, executions: out, queued,
-    ...(queued.length ? { note: `in coda offline, non ancora verificabili: ${queued.map((q) => `${q.scope} (${q.entries})`).join(", ")} — retry-queued quando Jira/Xray tornano raggiungibili, poi verify` } : {}),
+  const ok = out.every((x) => x.ok);
+  const complete = queued.length === 0;
+  const status = !out.length ? "in coda" : !ok ? "differenze" : complete ? "coerente" : "coerente, altri scope in coda";
+  return { run, ok, verified: out.length > 0 && complete, complete, status, executions: out, queued,
+    ...(queued.length ? { note: `in coda offline, non ancora verificabili: ${queued.map((q) => `${q.scope} (${q.entries})`).join(", ")} — ${next}`, next } : {}),
     ...(warnings.length ? { warnings } : {}) };
 }
 
 const HELP = `uso: node scripts/xray/verify.mjs --run <RUN> [--scope S] [--customer C] [--workspace <dir>] [--json] [--help]
 
 Rilegge le Test Execution pubblicate del run e le confronta col payload del dossier: stati e numero di evidenze per
-passo. Sola lettura.
+passo. Sola lettura. Gli scope ancora in coda offline (Jira giù) sono riportati in "queued" (complete: false,
+verified false; tutto in coda: status "in coda"), non sono un errore: retry-queued quando Jira torna, poi di nuovo
+verify (passo in "next").
 
-Gli scope ancora in coda offline (Jira giù) sono riportati in "queued" (complete: false), non sono un errore.
-
-Exit code: 0 coerente (anche con scope in coda) · 1 argomenti o nulla di pubblicato né in coda · 2 errore di sistema · 3 differenze.`;
+Exit code: 0 coerente o in coda · 1 argomenti o nulla di pubblicato né in coda · 2 errore di sistema · 3 differenze.`;
 
 export async function run(argv, env = process.env) {
   const { opts } = parseArgs(argv);

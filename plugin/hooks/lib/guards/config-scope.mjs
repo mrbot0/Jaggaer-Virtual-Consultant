@@ -505,9 +505,10 @@ const TREE = PROTECTED.map(([a, why]) => [a === "**/session.json" ? "customers/*
 const WRITE_FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
 // `node <plugin>/scripts/…/*.mjs <argomenti>`: UNA invocazione semplice (tokenizzatore condiviso hooks/lib/exact-argv.mjs,
-// WP08 giro 1 C1 — PowerShell valuta ( … ), @( … ), , prima di avviare node), argomenti di forma semplice.
+// WP08 giro 1 C1 — PowerShell valuta ( … ), @( … ), , prima di avviare node), argomenti di forma semplice. Ciclo 2 di bug
+// fixing (10/12/2026): fra virgolette doppie anche la punteggiatura di URL e titoli (? & # ( ) ' ,), vedi exact-argv.mjs.
 function pluginScript(cmd, ctx) {
-  const call = simpleNodeCall(cmd, ctx.cwd);
+  const call = simpleNodeCall(cmd, ctx.cwd, { quotedText: true });
   if (!call || !/\.mjs$/i.test(call.scriptToken)) return false;
   const inside = bases(join(ctx.plugin, "scripts")).some((b) => { const a = resolveTarget(call.script, { cwd: ctx.cwd, ws: ctx.ws }).abs; return [...a].every((x) => x.startsWith(`${b}/`)); });
   if (!inside || call.args.some((a) => /^(-e|-p|--eval|--print|--import|-r|--require)$/.test(a))) return null;
@@ -547,6 +548,26 @@ export function normalizePluginCmd(cmd, ctx) {
   if (m && sameDir(m[1], ctx.cwd)) c = c.slice(m[0].length);
   for (let i = 0; i < 4 && SAFE_TAIL.test(c); i++) c = c.replace(SAFE_TAIL, "");
   return c.trim();
+}
+
+// Ciclo 2 di bug fixing (10/12/2026, chiamate reali: `node "<plugin>/scripts/…" … --json > "<scratchpad>/out.json"`): l'uscita
+// di uno script del plugin rediretta su un file era negata come «primitiva di scrittura». Le redirezioni IN CODA si tolgono
+// (mescolate a `2>&1` e ai filtri di SAFE_TAIL) e il loro bersaglio si controlla come ogni altra scrittura (checkTarget: stato
+// di sessione, registro, plugin, impostazioni, transcript, conoscenza…). Bersaglio ammesso solo letterale: tra virgolette
+// doppie senza `$`, backtick, virgolette tipografiche né backslash davanti a `\ " $ \``, oppure nudo di soli caratteri
+// [\w./:+-] (un backslash nudo la shell lo toglie: la lettura del guard sarebbe diversa). Ogni altra forma resta com'è e non
+// prende la via rapida degli script del plugin.
+const TAIL_REDIR = /(?:\s+(?:[0-9]|&)|\s*)>>?[ \t]*("(?:[^"$`\\\r\n“”„‘’']|\\(?![\\"$`]))*"|[\w./:+-]+)\s*$/;
+export function pluginRedirects(cmd) {
+  let c = String(cmd);
+  const targets = [];
+  for (let i = 0; i < 8; i++) {
+    const m = TAIL_REDIR.exec(c);
+    if (m) { targets.unshift(m[1].replace(/^"|"$/g, "")); c = c.slice(0, m.index); continue; }
+    if (SAFE_TAIL.test(c)) { c = c.replace(SAFE_TAIL, ""); continue; }
+    break;
+  }
+  return { cmd: c.trim(), targets };
 }
 
 // WP08 giro 1 (I1): i generatori del pacchetto (integrity build, build-deny-rules, build-session-validator,
@@ -742,7 +763,22 @@ const protectWrites = guarded(G, (ctx) => {
   if (cmd.includes("\0")) throw new PathPolicyError("comando con byte NUL");
   if (CLAUDE_BIN.test(cmd) && CLAUDE_FLAGS.test(cmd)) return no("la CLI di Claude in modalità headless o di ripresa (-p/--print, -r/--resume, -c/--continue) non si invoca da una sessione JVC: produrrebbe prompt 'dell'utente'");
   if (CLAUDE_BIN.test(cmd) && CLAUDE_ADMIN.test(cmd)) return no(`i sottocomandi claude plugin|config|mcp cambiano plugin, impostazioni e server MCP — ${SETTINGS_WHY}`);
-  const script = pluginScript(normalizePluginCmd(cmd, ctx), ctx) || pluginScript(cmd, ctx);
+  let script = pluginScript(normalizePluginCmd(cmd, ctx), ctx) || pluginScript(cmd, ctx);
+  // ciclo 2: uscita rediretta su file — via rapida solo se, tolte le redirezioni in coda, resta uno script del plugin, e
+  // ogni bersaglio supera gli stessi controlli di una scrittura qualsiasi
+  if (!script) {
+    const red = pluginRedirects(normalizePluginCmd(cmd, ctx));
+    const s = red.targets.length ? pluginScript(red.cmd, ctx) : null;
+    if (s) {
+      for (const tok of red.targets) {
+        const r = checkTarget(ctx, resolveTarget(tok, { cwd: ctx.cwd, ws: ctx.ws }), false, tr);
+        if (r) return no(`redirezione dell'uscita di uno script del plugin — ${r}`);
+        if (CONFIG_TEXT.test(tok)) return no(`redirezione verso le impostazioni di Claude Code — ${SETTINGS_WHY}`);
+        if (/(^|[\\/])approvals\.json/i.test(tok)) return no(`redirezione verso il registro delle approvazioni — ${PROTECTED[0][1]}`);
+      }
+      script = s;
+    }
+  }
   if (script && ctx.agentId && /(^|[\\/])step-check\.mjs$/i.test(script.script)) {
     const r = subAgentStepCheck(ctx, script.rest);
     if (r) return no(r);

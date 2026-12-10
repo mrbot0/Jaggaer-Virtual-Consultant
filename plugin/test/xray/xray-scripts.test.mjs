@@ -164,6 +164,16 @@ test("rete giù: publish in coda (exit 0, payload nel dossier, indice in queue/)
   assert.equal(r.json.executions[0].status, "in coda");
   assert.ok(existsSync(join(ws, "customers/ACME/runs", RUN, "xray-payload.json")));
   assert.equal(readdirSync(join(ws, "customers/ACME/queue")).length, 1);
+  // ciclo 2 di bug fixing (10/12/2026): verify subito dopo una publish in coda (il flusso di /nrt push-xray) non è un
+  // fallimento — exit 0 con lo stato «in coda» esplicito e il passo successivo, mai «verificato»
+  const vq = await cli("verify", ["--run", RUN, "--scope", "P2P"], ws);
+  assert.equal(vq.status, 0, vq.stdout + vq.stderr);
+  assert.equal(vq.json.status, "in coda");
+  assert.equal(vq.json.verified, false);
+  // merge dei cicli 2 e 3: `queued` è l'elenco per scope ({ scope, entries, ids }), complete false
+  assert.deepEqual(vq.json.queued.map((q) => [q.scope, q.entries]), [["P2P", 1]]);
+  assert.equal(vq.json.complete, false);
+  assert.match(vq.json.next, /retry-queued/);
   const st = await cli("retry-queued", ["--status"], ws);
   assert.equal(st.json.pending, 1);
   assert.equal((await cli("retry-queued", [], ws)).json.still_queued.length, 1, "ancora giù");
