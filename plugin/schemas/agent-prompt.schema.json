@@ -7,6 +7,7 @@
   "required": ["task_id", "customer", "scope", "mode", "tier", "budget", "allowed_paths", "task"],
   "properties": {
     "task_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
+    "session": { "type": "string", "pattern": "^SES\\.[A-Z0-9]{3,4}\\.\\d{8}\\.\\d{3}$", "description": "10/12/2026 (ciclo 3): codice di sessione (session_code di use show, §5.3) che la lezione cita in session: (§21.1). Senza, lo scope-extractor ENEL ha scritto il sid con un commento e la lezione era rifiutata." },
     "customer": { "type": "string", "pattern": "^[A-Z0-9]{4}$" },
     "scope": { "enum": ["CAT", "SRC", "VEN", "CON", "P2P", "INV", "QLT", "ANL", "ADM", "XSC"] },
     "mode": { "enum": ["nrt", "config", "ops", "diag"] },

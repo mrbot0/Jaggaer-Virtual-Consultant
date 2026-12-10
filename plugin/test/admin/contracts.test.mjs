@@ -117,7 +117,7 @@ test("agent-report CLI: exit 0 su rapporto valido, 1 su invalido, --json con sta
 
 test("agent-prompt: il template reso con i valori ha un header §46.1 valido; header mancante → null", () => {
   const prompt = renderPrompt(TEMPLATE, {
-    task_id: "MSG.sess-1.0001", customer: "ACME", scope: "CAT", mode: "nrt", tier: "T1", depth: "standard",
+    task_id: "MSG.sess-1.0001", session: "SES.ACME.20260929.001", customer: "ACME", scope: "CAT", mode: "nrt", tier: "T1", depth: "standard",
     budget_tokens: 40000, budget_minutes: 15,
     allowed_paths: ["customers/ACME/kb/scopes/CAT/**"], task: "Generare i test negativi",
     inputs: { keys: ["C.ACME.CAT.KEY.0002"] }, expected_output: { type: "nrt-cases", max_items: 12, format: "codes+summary" },

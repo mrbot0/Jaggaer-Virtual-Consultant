@@ -19,7 +19,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
 import YAML from "yaml";
-import { parseLesson, sectionEmpty, ITEM_CODE_RE, kbExistsFromDb } from "../kb/lesson.mjs";
+import { parseLesson, sectionEmpty, ITEM_CODE_RE, kbExistsFromDb, SES_CODE_RE } from "../kb/lesson.mjs";
 import { parseCode } from "../kb/codes.mjs";
 import { extractReport } from "../admin/agent-report.mjs";
 import { matchGlob } from "../../hooks/lib/paths.mjs";
@@ -179,6 +179,17 @@ export function selfCheck({ report, session = {}, audit = [], plan = null, lesso
       const missingSections = [1, 2, 3, 4, 5, 6, 7, 8].filter((n) => parsedLesson.sections?.[n] === undefined);
       if (missingSections.length) reasons.push(`sezioni mancanti: ${missingSections.join(", ")}`);
       else if (sectionEmpty(parsedLesson.sections[7])) reasons.push("sezione 7 vuota");
+      // 10/12/2026 (ciclo 3, lezioni ENEL LSN.0002/0003 con `session: <sid> (codice SES non presente nell'header)`): la
+      // lezione cita la sessione del compito — il codice SES (campo `session` dell'header, session_code di session.json)
+      // o il sid — mai un testo libero; con il codice noto, un altro codice SES è un errore.
+      // Sessione senza codice (stato precedente al codice SES): basta un codice SES ben formato o il sid.
+      const ls = parsedLesson.frontmatter?.session;
+      const code = typeof session?.session_code === "string" && session.session_code ? session.session_code : null;
+      const sid = typeof session?.session_id === "string" && session.session_id ? session.session_id : null;
+      const okRef = code ? [code, sid].includes(ls) : (ls === sid || SES_CODE_RE.test(String(ls ?? "")));
+      if (ls !== undefined && (code || sid) && !okRef) {
+        reasons.push(`sessione della lezione «${ls}» diversa da quella del compito (${[code, sid].filter(Boolean).join(" o ")}): scrivi in session: il codice dell'header`);
+      }
       if (reasons.length) fail1(9, reasons.join("; "));
     },
     10: () => {

@@ -1,7 +1,7 @@
 ---
 id: L.<CLIENTE>.<SCOPE>.LSN.<SEQ>
 agent: <agente>
-session: <SES.CLIENTE.AAAAMMGG.NNN>
+session: <SES.CLIENTE.AAAAMMGG.NNN>   # il campo `session` dell'header del prompt (session_code di session.json); mai testo libero
 task: "<il compito in una riga>"
 scope: <SCOPE>
 mode: <nrt|config|ops|diag|esplorazione>

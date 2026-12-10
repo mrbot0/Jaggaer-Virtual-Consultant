@@ -242,7 +242,26 @@ export function serializeLesson(fm, body) {
 // cartella del riferimento stesso (la lezione cita il sid), poi il session.json il cui `session_code` è
 // il riferimento. Stesso predicato di hook e CLI (checkSessionText: JSON + schema + cliente + sid).
 // Sessione non trovata o illeggibile → { error }, che la validazione riporta come motivo: mai "0 sorprese".
-export function resolveLessonSession(root, ref, { customer } = {}) {
+// 10/12/2026 (ciclo 3 di bug fixing, lezioni reali ENEL L.ENEL.XSC.LSN.0002/0003): senza il codice SES nell'header del
+// prompt lo scope-extractor ha scritto `session: <sid> (codice SES non presente nell'header)` e la lezione era rifiutata
+// «non fondata: sessione … non trovata». Il riferimento si riconosce anche dentro un testo: prima un codice SES, poi il
+// primo token che ha la forma di un session_id; `normalized_from` dice che la forma non era quella canonica (la
+// validazione lo traccia). Un testo senza nessuno dei due resta irriconoscibile: nessuna sessione inventata.
+export const SES_CODE_RE = /^SES\.[A-Z0-9]{3,4}\.\d{8}\.\d{3}$/;
+export function sessionRefOf(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return { ref: null };
+  const s = raw.trim();
+  if (SES_CODE_RE.test(s) || isSafeSessionId(s)) return { ref: s };
+  const ses = /\bSES\.[A-Z0-9]{3,4}\.\d{8}\.\d{3}\b/.exec(s)?.[0];
+  if (ses) return { ref: ses, normalized_from: s };
+  const tok = s.split(/[\s()[\]{},;"'«»]+/).find((t) => isSafeSessionId(t) && /\d/.test(t) && t.length >= 8);
+  return tok ? { ref: tok, normalized_from: s } : { ref: null, unrecognized: s };
+}
+
+export function resolveLessonSession(root, rawRef, { customer } = {}) {
+  const parsedRef = sessionRefOf(rawRef);
+  if (parsedRef.unrecognized) return { error: `riferimento di sessione irriconoscibile: «${parsedRef.unrecognized}» (né un codice SES né un session_id)` };
+  const ref = parsedRef.ref;
   if (typeof ref !== "string" || !ref) return { error: "la lezione non cita la sessione" };
   const up = dirname(root);
   const base = basename(up).toLowerCase() === "customers" && customer ? dirname(sessionDir(dirname(up), customer, "x")) : join(root, ".sessions");
@@ -290,7 +309,9 @@ export function resolveLessonSession(root, ref, { customer } = {}) {
     }
   } catch { /* nessun registro degli agenti */ }
   const list = Array.isArray(session.surprises) ? session.surprises : [];
-  return { sid: found.sid, surprises: list.length, surprise_list: list, tasks_by_agent: tasksByAgent, hypotheses };
+  return { sid: found.sid, session_code: typeof session.session_code === "string" ? session.session_code : null, ref,
+    ...(parsedRef.normalized_from ? { normalized_from: parsedRef.normalized_from } : {}),
+    surprises: list.length, surprise_list: list, tasks_by_agent: tasksByAgent, hypotheses };
 }
 
 // 18/11/2026 (ciclo di bug fixing, lezione reale ENEL del customer-profiler rifiutata «non fondata: la sessione ha registrato
@@ -322,29 +343,42 @@ export function validateLessons(db, root, { session, at = new Date().toISOString
   for (const p of parsed) {
     const fm = p.lesson.frontmatter;
     if (!fm || (fm.status ?? "proposed") !== "proposed") continue;
-    if (session && fm.session !== session) continue;
+    const ctx = resolveLessonSession(root, fm.session, { customer: parseCode(fm.id ?? fm.code ?? "")?.customer });
+    // --session SES…: vale anche la lezione che cita il sid (o il sid con un commento) di quella sessione
+    if (session && fm.session !== session && !(ctx.sid && (ctx.session_code === session || ctx.sid === session))) continue;
     // 19/11/2026 (ciclo 5, segnalazione del coordinatore): `code:` al posto di `id:` (AVVA L.AVVA.ANL.LSN.0001/0002) finiva
     // nella tabella lessons con il PERCORSO del file come codice. `code` vale come `id` (la validazione prosegue e, se la
     // forma è sbagliata, lo dice); senza nessuno dei due vale il codice del nome del file, mai il percorso.
     if (fm.id === undefined && typeof fm.code === "string" && fm.code.trim()) { fm.id = fm.code.trim(); delete fm.code; }
     const lessonCode = fm.id ?? basename(p.file).replace(/\.md$/, "");
-    const ctx = resolveLessonSession(root, fm.session, { customer: parseCode(fm.id ?? "")?.customer });
+    // Riferimento di sessione non canonico (sid, sid con commento) ma riconosciuto: si normalizza nel codice SES della
+    // sessione trovata e lo si traccia in validation.warnings; la validazione prosegue (il difetto è del produttore).
+    const warnings = [];
+    let sessionRef = fm.session;
+    if (ctx.sid && ctx.session_code && fm.session !== ctx.session_code) {
+      warnings.push(`session: «${fm.session}» normalizzata in ${ctx.session_code} (sessione ${ctx.sid}): la lezione non citava il codice SES`);
+      sessionRef = ctx.session_code;
+    } else if (ctx.sid && ctx.normalized_from) {
+      warnings.push(`session: «${fm.session}» normalizzata in ${ctx.ref}: la lezione non citava il solo riferimento di sessione`);
+      sessionRef = ctx.ref;
+    }
+    if (sessionRef !== fm.session) p.lesson.frontmatter = { ...fm, session: sessionRef };
     const r = validateLesson(p.lesson, { kbExists, sessionSurprises: lessonSurpriseCount(ctx, fm, `${YAML.stringify(fm)}\n${p.lesson.body ?? ""}`), hypotheses: ctx.hypotheses ?? null, sessionError: ctx.error ?? null,
       validatedLessons: validated, hasEffects });
     const own = parseCode(fm.id ?? "");
     let decCode = null;
     if (own) {
-      decCode = writeDecision(db, { customer: own.customer, scope: own.scope, root, result: r.dt.result, agent: by, session: fm.session ?? null,
+      decCode = writeDecision(db, { customer: own.customer, scope: own.scope, root, result: r.dt.result, agent: by, session: sessionRef ?? null,
         subject: fm.id, at, context: { effects: false } });
     }
-    const newFm = { ...fm, status: r.status, validation: { table: "DT-004", decision: decCode, reason: r.reason, reasons: r.reasons.map((x) => `${x.code}: ${x.detail}`), by, at } };
+    const newFm = { ...fm, session: sessionRef, status: r.status, validation: { table: "DT-004", decision: decCode, reason: r.reason, reasons: r.reasons.map((x) => `${x.code}: ${x.detail}`), ...(warnings.length ? { warnings } : {}), by, at } };
     if (r.merged_into) newFm.merged_into = r.merged_into;
     db.transaction(() => {
       db.prepare(`insert into lessons(code,agent,session,scope,status,payload,validated_by) values (?,?,?,?,?,?,?)
         on conflict(code) do update set status=excluded.status, payload=excluded.payload, validated_by=excluded.validated_by`)
-        .run(lessonCode, fm.agent ?? null, fm.session ?? null, fm.scope ?? null, r.status, JSON.stringify(newFm), by);
+        .run(lessonCode, fm.agent ?? null, sessionRef ?? null, fm.scope ?? null, r.status, JSON.stringify(newFm), by);
       if (r.status === "validated") {
-        for (const e of fm.expected_outcomes ?? []) declareExpected(db, { dec: e.decision, expect: e.expect, lesson: fm.id, session: fm.session ?? null, release, at });
+        for (const e of fm.expected_outcomes ?? []) declareExpected(db, { dec: e.decision, expect: e.expect, lesson: fm.id, session: sessionRef ?? null, release, at });
         validated.push({ ...p.lesson, frontmatter: newFm });
       }
       if (r.status === "merged") {
@@ -356,7 +390,7 @@ export function validateLessons(db, root, { session, at = new Date().toISOString
       }
       writeFileSync(p.file, serializeLesson(newFm, p.lesson.body));
     })();
-    results.push({ code: lessonCode, status: r.status, reason: r.reason, inert: r.inert, merged_into: r.merged_into, decision: decCode });
+    results.push({ code: lessonCode, status: r.status, reason: r.reason, inert: r.inert, merged_into: r.merged_into, decision: decCode, ...(warnings.length ? { warnings } : {}) });
   }
   kbExists.close?.();
   return results;

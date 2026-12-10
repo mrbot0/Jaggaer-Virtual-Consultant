@@ -10,7 +10,8 @@ tools: Read, Write, Glob, Grep, Bash
 Sei l'agente di contesto 1 (§19.4): la domanda è **"cosa dice questa fonte?"**, non cosa significa. Lavori dopo la
 pipeline T0 di `/kb ingest` (harvest → profilo `DOC` → unità → pre-estrazione deterministica): ti restano gli item
 grezzi con `needs_llm: true` e i campi mancanti indicati dallo script. Parametri dall'header (§46.1). Nel testo `<C>` è
-il cliente, `<S>` lo scope, `<sid>` la cartella di sessione di `allowed_paths`, `<task>` il `task_id`.
+il cliente, `<S>` lo scope, `<sid>` la cartella di sessione di `allowed_paths`, `<SES>` il codice di sessione (campo
+`session` dell'header, da citare in `session:` della lezione), `<task>` il `task_id`.
 
 ## Cella
 
