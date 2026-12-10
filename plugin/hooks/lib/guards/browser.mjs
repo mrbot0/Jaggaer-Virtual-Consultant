@@ -3,11 +3,12 @@
 // configurazione copiati in session.env da `use env`.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { guardContext, denyAudited } from "./common.mjs";
 import { allows } from "../policy.mjs";
 import { resolveTarget, subset } from "../paths.mjs";
 import { classify, isBrowserTool, normalizeHost } from "../browser-tools.mjs";
+import { YAML } from "../lazy-yaml.mjs";
 
 // Come `guarded` di common.mjs ma sul predicato isBrowserTool (tool_name
 // ricontrollato qui: la semantica dei matcher non è verificata). Workspace non
@@ -31,19 +32,33 @@ const readText = (f) => { try { return readFileSync(f, "utf8"); } catch (err) { 
 // environments.yaml (e remediation-scope.yaml, se `withRemediation`) devono
 // essere quelli copiati da `use env`: cambiati o spariti ⇒ deny.
 export function declaredEnv(ctx, { withRemediation = false } = {}) {
-  if (!ctx.session) return { reason: "nessuna sessione con cliente attivo: /jaggaer-virtual-consultant:use customer <ID>, poi /use env <id>" };
+  if (!ctx.session) return { reason: "nessuna sessione con cliente attivo: /jaggaer-virtual-consultant:use customer <ID>, poi /jaggaer-virtual-consultant:use env <id>" };
   const env = ctx.session.env;
-  if (!env) return { reason: "nessun ambiente dichiarato: /use env <id> prima di usare il browser (§51.2)" };
+  if (!env) return { reason: noEnvReason(ctx) };
   const cfg = join(ctx.ws, "customers", ctx.customer, "config");
   const text = readText(join(cfg, "environments.yaml"));
-  if (text == null) return { reason: "environments.yaml assente: l'ambiente dichiarato non è più verificabile" };
-  if (sha(text) !== env.source_sha256) return { reason: "environments.yaml è cambiato dopo /use env: riesegui /use env <id>" };
+  if (text == null) return { reason: `environments.yaml assente: l'ambiente dichiarato non è più verificabile (customers/${ctx.customer}/config/environments.yaml: lo ricrea workspace-manager, poi /jaggaer-virtual-consultant:use env ${env.id})` };
+  if (sha(text) !== env.source_sha256) return { reason: `environments.yaml è cambiato dopo /use env: riesegui /jaggaer-virtual-consultant:use env ${env.id}` };
   if (withRemediation) {
     const r = readText(join(cfg, "remediation-scope.yaml"));
     const h = r == null ? null : sha(r);
-    if (h !== (env.remediation_sha256 ?? null)) return { reason: "remediation-scope.yaml è cambiato dopo /use env: riesegui /use env <id>" };
+    if (h !== (env.remediation_sha256 ?? null)) return { reason: `remediation-scope.yaml è cambiato dopo /use env: riesegui /jaggaer-virtual-consultant:use env ${env.id}` };
   }
   return { env };
+}
+
+// 10/12/2026 (punto 3 del piano velocità e stabilità: ogni diniego dice cosa fare): nessun ambiente dichiarato ⇒ il comando
+// esatto con gli id di environments.yaml (letti solo qui, sul percorso del diniego), o chi crea il file se manca.
+const ENV_ID = /^[\w.-]{1,40}$/;
+function noEnvReason(ctx) {
+  const file = `customers/${ctx.customer}/config/environments.yaml`;
+  let ids = [];
+  try {
+    const text = readText(join(ctx.ws, file));
+    if (text == null) return `nessun ambiente dichiarato e nessun ${file}: il manager invochi workspace-manager per crearlo, poi /jaggaer-virtual-consultant:use env <id> prima di usare il browser (§51.2)`;
+    ids = (YAML.parse(text)?.environments ?? []).map((e) => e?.id).filter((id) => typeof id === "string" && ENV_ID.test(id)).slice(0, 12);
+  } catch { ids = []; }
+  return `nessun ambiente dichiarato: /jaggaer-virtual-consultant:use env <id>${ids.length ? ` (ambienti dichiarati: ${ids.join(", ")})` : ""} prima di usare il browser (§51.2)`;
 }
 
 // 28/10/2026 (file di ambiente scrivibili dagli agenti): environments.yaml o remediation-scope.yaml cambiati dopo `use env`
@@ -69,7 +84,16 @@ const allowList = (env) => (env.allowed_hosts ?? []).map((h) => {
 // WHATWG URL: schema http(s), niente userinfo, niente IP letterali, host uguale a
 // una voce di allowed_hosts (minuscolo, punto finale tolto, IDN in punycode),
 // porta non di default solo se dichiarata.
-export function urlRefusal(raw, env) {
+// 10/12/2026 (punto 3; replay: 281 dinieghi «host non dichiarato» nel profilo standard): il motivo dice come rimediare —
+// fuori produzione l'host si aggiunge ad allowed_hosts (workspace-manager; i guard ricaricano l'ambiente da soli,
+// hooks/lib/env-refresh.mjs), in produzione lo decide l'utente (env-refresh non adotta host nuovi in prod).
+// `customer` (facoltativo) per il percorso esatto del file; `remedy: false` per il solo motivo.
+export function hostRemedy(host, env, customer = null) {
+  const file = customer ? `customers/${customer}/config/environments.yaml` : "environments.yaml del cliente";
+  if (env.type === "prod") return `In produzione gli host li decide l'utente: se l'host serve (SSO, CDN), chiedigli di aggiungere "${host}" ad allowed_hosts dell'ambiente ${env.id} in ${file} e di ripetere /jaggaer-virtual-consultant:use env ${env.id}`;
+  return `Se l'host serve (SSO, CDN): aggiungi "${host}" ad allowed_hosts dell'ambiente ${env.id} in ${file} (lo fa workspace-manager; i guard ricaricano l'ambiente da soli), poi ripeti la navigazione`;
+}
+export function urlRefusal(raw, env, { customer = null, remedy = true } = {}) {
   if (typeof raw !== "string" || !raw.trim()) return "URL mancante o non valido";
   let u;
   try { u = new URL(raw.trim()); } catch { return `URL non valido (serve un URL assoluto http/https): ${String(raw).slice(0, 120)}`; }
@@ -81,7 +105,8 @@ export function urlRefusal(raw, env) {
   const ok = allowList(env).some((e) => e.host === host && e.port === (u.port ?? ""));
   if (!ok) {
     const sameHost = allowList(env).some((e) => e.host === host);
-    return sameHost ? `porta non dichiarata: ${host}:${u.port} (ambiente ${env.id})` : `host non dichiarato: ${host} (ambiente ${env.id}; allowed_hosts: ${env.allowed_hosts.join(", ")}). Gli host SSO/CDN vanno aggiunti in environments.yaml fuori sessione (§58)`;
+    if (sameHost) return `porta non dichiarata: ${host}:${u.port} (ambiente ${env.id})${remedy ? `. ${hostRemedy(`${host}:${u.port}`, env, customer)}` : ""}`;
+    return `host non dichiarato: ${host} (ambiente ${env.id}; allowed_hosts: ${env.allowed_hosts.join(", ")})${remedy ? `. ${hostRemedy(host, env, customer)}` : ""}`;
   }
   return null;
 }
@@ -95,20 +120,90 @@ export const SCRIPT_DENIED = "script nella pagina negati in ogni ambiente (evalu
 // di stato, registro delle approvazioni, audit o conoscenza.
 const OUTPUT_OK = (c, sid) => [`customers/${c}/.sessions/${sid}/**`, `customers/${c}/evidence/**`, `customers/${c}/runs/**`].map((x) => x.toLowerCase());
 const OUTPUT_NO = /(^|\/)(session\.json|approvals\.jsonl|invocations\.jsonl|current-session|compact-summary\.md|[^/]*\.lock)$|(^|\/)blackboard(\/|$)/;
-export function outputRefusal(ctx, outputs) {
-  for (const raw of outputs ?? []) {
-    if (typeof raw !== "string" || !raw.trim()) return "percorso di output non valido";
-    // WP07 giro 3: il server ripete il nome del file nel risultato (prima del marcatore di pagina): mai a capo o controlli
-    if (/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(raw)) return `nome del file di output con caratteri di controllo o separatori di riga: ${JSON.stringify(raw)}`;
-    let T;
-    try { T = resolveTarget(raw, { cwd: ctx.cwd, ws: ctx.ws }); } catch (err) { return `percorso di output negato: ${err.message}`; }
-    const rels = [...T.ws];
-    const ok = ctx.customer && ctx.sid && rels.length > 0 && rels.every((p) => OUTPUT_OK(ctx.customer, ctx.sid).some((g) => subset(p, g)) && !OUTPUT_NO.test(p));
-    // 18/11/2026 (ciclo di bug fixing): il motivo dice la cartella ASSOLUTA da usare (nelle sessioni reali l'agente scriveva
-    // lo snapshot nella sua cartella temporanea, con il nome breve 8.3, e il motivo con <C>/<sid> non bastava a correggersi)
-    const where = ctx.customer && ctx.sid ? `; usa un percorso assoluto in ${join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid, "snapshots")} (take_snapshot) o altrove in ${join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid)}, con il nome lungo delle cartelle (niente nomi brevi 8.3 né collegamenti)` : "";
-    if (!ok) return `il server del browser scriverebbe un file fuori dalle cartelle di lavoro della sessione (customers/<C>/.sessions/<sid>/, evidence/, runs/) o su un file di stato: ${raw}${where}`;
+// WP07 giro 3: il server ripete il nome del file nel risultato (prima del marcatore di pagina): mai a capo o controlli
+const OUTPUT_CONTROL = /[\u0000-\u001f\u007f\u0085\u2028\u2029]/;
+
+// Dove scriverebbe il server un file di output → { place, error? }: "invalid" (vuoto o non risolvibile), "control"
+// (caratteri di controllo), "outside" (fuori dalle cartelle di lavoro della sessione o senza cliente/sessione), "state"
+// (dentro, ma su un file di stato: decisione di sicurezza, mai corretta), "ok".
+function placeOf(ctx, raw) {
+  if (typeof raw !== "string" || !raw.trim()) return { place: "invalid" };
+  if (OUTPUT_CONTROL.test(raw)) return { place: "control" };
+  let T;
+  try { T = resolveTarget(raw, { cwd: ctx.cwd, ws: ctx.ws }); } catch (err) { return { place: "invalid", error: err.message }; }
+  const rels = [...T.ws];
+  if (!ctx.customer || !ctx.sid || rels.length === 0 || !rels.every((p) => OUTPUT_OK(ctx.customer, ctx.sid).some((g) => subset(p, g)))) return { place: "outside" };
+  return rels.some((p) => OUTPUT_NO.test(p)) ? { place: "state" } : { place: "ok" };
+}
+export const outputPlace = (ctx, raw) => placeOf(ctx, raw).place;
+
+// 10/12/2026 (punto 2 del piano velocità e stabilità): nome del file nella cartella snapshots/ della sessione — il nome
+// breve dell'originale con i caratteri insoliti sostituiti; take_snapshot di DevTools con .txt (l'estensione che il server
+// impone e che observe-append legge).
+export function fixedName(raw, op, now = Date.now()) {
+  let name = basename(String(raw).replace(/\\/g, "/")).replace(/[^\w.\- ]/g, "_").replace(/^[. ]+/, "");
+  if (!name || name.length > 120) name = `${op}-${now}`;
+  if (op === "take_snapshot") name = `${name.replace(/\.[^.]*$/, "") || `${op}-${now}`}.txt`;
+  return name;
+}
+
+// Chiamata corretta ESATTA per un file di output fuori dalla sessione (una sola azione, DevTools o Playwright) → testo |
+// null. DevTools: percorso assoluto nella cartella snapshots/. Playwright: percorso relativo alla cwd (il server salva i nomi
+// relativi sotto la sua cartella di output e rifiuta gli assoluti fuori da essa, @playwright/mcp 0.0.41).
+const OUTPUT_KEYS = ["filePath", "filename", "requestFilePath", "responseFilePath", "outputDirPath"];
+export function correctedOutputCall(ctx, a, raw) {
+  if (!a || ctx.call?.actions || (a.tool != null && a.tool !== ctx.call?.tool)) return null;   // mai nei lotti
+  const family = a.family ?? ctx.call?.family;
+  if ((family !== "chrome-devtools" && family !== "playwright") || !ctx.customer || !ctx.sid) return null;
+  const key = OUTPUT_KEYS.find((k) => ctx.ti[k] === raw);
+  if (!key) return null;
+  const dir = join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid, "snapshots");
+  let to = key === "outputDirPath" ? dir : join(dir, fixedName(raw, a.op));
+  if (outputPlace(ctx, to) !== "ok") return null;
+  if (family === "playwright") {
+    const rel = relative(ctx.cwd, to);
+    to = (!rel || rel.startsWith("..") || isAbsolute(rel) ? to : rel).replace(/\\/g, "/");
   }
+  const call = `${ctx.tool} ${JSON.stringify({ ...ctx.ti, [key]: to })}`;
+  return call.length <= 600 ? call : null;
+}
+
+// `a` (facoltativa): l'azione classificata, per scrivere nel motivo la chiamata corretta esatta.
+export function outputRefusal(ctx, outputs, a = null) {
+  for (const raw of outputs ?? []) {
+    const { place, error } = placeOf(ctx, raw);
+    if (place === "ok") continue;
+    if (place === "invalid") return error ? `percorso di output negato: ${error}` : "percorso di output non valido";
+    if (place === "control") return `nome del file di output con caratteri di controllo o separatori di riga: ${JSON.stringify(raw)}`;
+    // 18/11/2026 (ciclo di bug fixing): il motivo dice la cartella ASSOLUTA da usare (nelle sessioni reali l'agente scriveva
+    // lo snapshot nella sua cartella temporanea, con il nome breve 8.3, e il motivo con <C>/<sid> non bastava a correggersi);
+    // 10/12/2026 (punto 3): se si può, anche la chiamata corretta esatta (Playwright: solo quella, il server rifiuta i
+    // percorsi assoluti fuori dalla sua cartella di output)
+    const fix = place === "outside" ? correctedOutputCall(ctx, a, raw) : null;
+    const playwright = (a?.family ?? ctx.call?.family) === "playwright";
+    const where = fix && playwright ? "" : ctx.customer && ctx.sid ? `; usa un percorso assoluto in ${join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid, "snapshots")} (take_snapshot) o altrove in ${join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid)}, con il nome lungo delle cartelle (niente nomi brevi 8.3 né collegamenti)` : "";
+    return `il server del browser scriverebbe un file fuori dalle cartelle di lavoro della sessione (customers/<C>/.sessions/<sid>/, evidence/, runs/) o su un file di stato: ${raw}${where}${fix ? `; ripeti la chiamata così: ${fix}` : ""}`;
+  }
+  return null;
+}
+
+// 10/12/2026 (punto 2): l'input corretto dal pre-dispatch porta qui il percorso originale (proprietà simbolo: non arriva mai
+// dal JSON di Claude Code), perché il marcatore di take_snapshot lo ricordi (observe-append, se PostToolUse riceve l'input
+// originale invece di quello corretto).
+export const CORRECTED_FROM = Symbol("jvc.correctedFrom");
+
+// 10/12/2026 (punto 3; replay: 2131 dinieghi «URL ignoto» a cascata): la chiamata di navigazione esatta della stessa famiglia
+// verso l'URL di base dell'ambiente (o il primo host dichiarato), nella scheda dell'azione se la famiglia la nomina → testo | null.
+export function navigateCall(ctx, a, env) {
+  const server = a?.server ?? ctx.call?.server;
+  const family = a?.family ?? ctx.call?.family;
+  const host = (env?.allowed_hosts ?? []).find((h) => typeof h === "string" && h);
+  const url = typeof env?.base_url === "string" && env.base_url ? env.base_url : host ? `https://${host}` : null;
+  if (!server || !url) return null;
+  const tab = a?.tab != null && /^\d+$/.test(String(a.tab)) ? Number(a.tab) : null;
+  if (family === "chrome-devtools") return `${server}__navigate_page ${JSON.stringify({ type: "url", url, ...(tab != null ? { pageId: tab } : {}) })}`;
+  if (family === "playwright") return `${server}__browser_navigate ${JSON.stringify({ url })}`;
+  if (family === "claude-browser") return `${server}__navigate ${JSON.stringify({ url, ...(tab != null ? { tabId: tab } : {}) })}`;
   return null;
 }
 

@@ -143,7 +143,7 @@ export function denyAudited(ctx, guard, reason) {
     }
   } catch { /* l'audit non cambia la decisione: si nega comunque */ }
   let hint = "";
-  try { if (repeated) hint = denyHint(reason, n); } catch { hint = ""; }
+  try { if (repeated) hint = denyHint(reason, n, { subagent: Boolean(ctx.agentId) }); } catch { hint = ""; }
   return deny(`[${guard}] ${reason}${hint}`);
 }
 

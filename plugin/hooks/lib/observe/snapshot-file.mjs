@@ -22,7 +22,12 @@ const foldP = (p) => (WINFS ? p.toLowerCase() : p);
 export function snapshotFileResponse({ ws, customer, sid, call, resp, state = "ok", marker = null, now = Date.now() }) {
   if (call?.family !== "chrome-devtools" || call.op !== "take_snapshot" || !Array.isArray(call.outputs) || call.outputs.length !== 1) return null;
   if (state !== "ok" || (Array.isArray(call.unknownKeys) && call.unknownKeys.length)) return null;
-  const raw = call.outputs[0];
+  // 10/12/2026 (punto 2 del piano velocit\u00e0 e stabilit\u00e0): il pre-dispatch pu\u00f2 aver riscritto il filePath nella cartella
+  // snapshots/ (updatedInput); se PostToolUse riporta l'input ORIGINALE (comportamento di Claude Code non verificato), vale il
+  // percorso corretto del marcatore che ricorda quello originale. Il marcatore lo scrive solo guard-environment (session.json,
+  // protetto in scrittura) e ogni controllo sotto resta sul percorso corretto.
+  const asked = call.outputs[0];
+  const raw = marker && typeof marker === "object" && typeof marker.from === "string" && marker.from === asked && typeof marker.path === "string" ? marker.path : asked;
   if (typeof raw !== "string" || !raw.trim() || /[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(raw)) return null;
   if (!isAbsolute(raw) || (WINFS && !/^([A-Za-z]:[\\/]|[\\/]{2})/.test(raw)) || !/\.txt$/i.test(raw)) return null;
   const abs = resolve(raw);

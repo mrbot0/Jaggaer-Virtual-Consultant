@@ -5,6 +5,8 @@
 //    caratteri — la chiave con cui si contano i dinieghi uguali (guard) e si raggruppano nella console (agents denies);
 //  - adviceFor(reason): il consiglio per la famiglia del motivo — ambiente/host/impronta/environments.yaml/cartelle ⇒
 //    workspace-manager; DB/KB/doctor/integrità/lock ⇒ health-keeper; altrimenti non riprovare e riferire al manager;
+//  - denyHint(reason, n, { subagent }): il suggerimento in coda al motivo dal terzo diniego uguale — smetti di riprovare,
+//    riporta il blocco (al manager o all'utente), poi il consiglio della famiglia;
 //  - bumpDenyCount(...): contatore leggero e persistente per sessione in customers/<C>/.sessions/<sid>/deny-counts.json
 //    ({ v: 1, counts: { "<guard>\t<motivo normalizzato>": n } }), sotto lock e con scrittura atomica. Fail-open: ogni
 //    guasto (file illeggibile, lock occupato, disco) restituisce null e la decisione del guard non cambia.
@@ -57,16 +59,31 @@ const USER = /write_data|config_levels|\blivello\b|perimetro|remediation|approv|
 // 18/11/2026 (ciclo di bug fixing, sessione reale ENEL): «server MCP ccd_turn non ammesso con un ambiente dichiarato»
 // finiva fra i problemi di workspace («invochi workspace-manager»), che non può ammettere uno strumento non classificato
 const UNCLASSIFIED_TOOL = /\bserver MCP\b.*\bnon ammesso\b|strumento non classificato/i;
+// 10/12/2026 (punto 3 del piano velocità e stabilità; replay: 2131 dinieghi «URL ignoto» a cascata): i motivi che si riparano
+// con la chiamata esatta scritta nel motivo stesso (navigazione mancante, scheda diversa, percorso di output) non sono
+// problemi del workspace: «invochi workspace-manager» mandava l'agente a cercare una riparazione che non esiste
+const SELF_FIX = /URL della pagina corrente ignoto|scheda diversa da quella della navigazione registrata|il server del browser scriverebbe un file fuori dalle cartelle di lavoro/i;
 export function denyFamily(reason) {
   const n = normalizeReason(reason, 400);
-  if (UNCLASSIFIED_TOOL.test(n)) return "other";
+  if (UNCLASSIFIED_TOOL.test(n) || SELF_FIX.test(n)) return "other";
   if (USER.test(n)) return "utente";
   if (WORKSPACE.test(n)) return "workspace";
   if (HEALTH_CS.test(n) || HEALTH.test(n)) return "health";
   return "other";
 }
 export const adviceFor = (reason) => ADVICE[denyFamily(reason)];
-export const denyHint = (reason, n) => ` (negato ${n} volte: ${adviceFor(reason)})`;
+// 10/12/2026 (punto 3): dal terzo diniego uguale il suggerimento dice PRIMA di smettere di riprovare e a chi riportare il
+// blocco — un sub-agente (agent_id presente) al manager nel rapporto, la sessione principale all'utente — poi il consiglio
+// della famiglia se ce n'è uno (workspace-manager, health-keeper, decide l'utente). Nessuna parentesi nel testo: la regex di
+// normalizeReason che toglie il suggerimento resta valida.
+export const STOP = Object.freeze({
+  subagent: "smetti di riprovare la stessa chiamata e riporta il blocco al manager nel rapporto",
+  main: "smetti di riprovare la stessa chiamata e riferisci il blocco all'utente",
+});
+export function denyHint(reason, n, { subagent = false } = {}) {
+  const family = denyFamily(reason);
+  return ` (negato ${n} volte: ${subagent ? STOP.subagent : STOP.main}${family === "other" ? "" : `; ${ADVICE[family]}`})`;
+}
 
 export const denyCountsFile = (ws, customer, sid) => join(sessionDir(ws, customer, sid), DENY_COUNTS);
 

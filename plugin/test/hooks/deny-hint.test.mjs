@@ -31,8 +31,10 @@ test("terzo diniego uguale (URL diversi, stesso motivo normalizzato) ⇒ suggeri
   assert.doesNotMatch(reasonOf(r2), HINT, "secondo diniego: nessun suggerimento");
   const r3reason = reasonOf(r3);
   assert.ok(r3reason.startsWith(base), "il motivo originale resta all'inizio, invariato");
-  assert.equal(r3reason, `${base} (negato 3 volte: il manager invochi workspace-manager)`);
-  assert.match(reasonOf(nav(ws, "https://evil.example.org/e")), /\(negato 4 volte: il manager invochi workspace-manager\)$/);
+  // 10/12/2026 (punto 3 del piano velocità e stabilità): dal terzo diniego uguale il motivo dice di smettere di riprovare e
+  // di riportare il blocco (all'utente nella sessione principale, al manager da un sub-agente), poi il consiglio della famiglia
+  assert.equal(r3reason, `${base} (negato 3 volte: smetti di riprovare la stessa chiamata e riferisci il blocco all'utente; il manager invochi workspace-manager)`);
+  assert.match(reasonOf(nav(ws, "https://evil.example.org/e")), /\(negato 4 volte: smetti di riprovare la stessa chiamata e riferisci il blocco all'utente; il manager invochi workspace-manager\)$/);
   const counts = JSON.parse(readFileSync(COUNTS(ws), "utf8"));
   assert.equal(counts.v, 1);
   assert.deepEqual(Object.values(counts.counts), [4]);
@@ -104,7 +106,11 @@ test("motivo normalizzato e famiglia del consiglio", () => {
   assert.equal(denyFamily("l'ambiente prep ha policy.write_data: false (environments.yaml)"), "utente");
   assert.equal(denyFamily("fuori perimetro di remediation-scope.yaml per il livello giallo"), "utente");
   assert.equal(denyFamily("host non dichiarato: x.example (ambiente sandbox)"), "workspace");
-  assert.equal(denyFamily("il server del browser scriverebbe un file fuori dalle cartelle di lavoro della sessione"), "workspace");
+  // 10/12/2026 (punto 3): motivi che si riparano con la chiamata esatta scritta nel motivo (percorso di output, navigazione
+  // mancante, scheda diversa) ⇒ famiglia generica, mai «invochi workspace-manager» (non c'è niente da creare nel workspace)
+  assert.equal(denyFamily("il server del browser scriverebbe un file fuori dalle cartelle di lavoro della sessione"), "other");
+  assert.equal(denyFamily("URL della pagina corrente ignoto (nessuna navigazione registrata, o scheda/pagina cambiata): naviga prima con mcp__x__navigate_page {\"type\":\"url\",\"url\":\"https://a.example\"} verso un host dichiarato dell'ambiente"), "other");
+  assert.equal(denyFamily("scheda diversa da quella della navigazione registrata (3 ≠ 1): naviga prima in questa scheda verso un host dichiarato"), "other");
   assert.equal(denyFamily("Integrità del pacchetto fallita: reinstallare dalla release firmata (§58); non operare. Consentiti solo `doctor`"), "health");
   assert.equal(denyFamily("lock attivo su knowledge.lock: digestione in corso"), "health");
   assert.equal(denyFamily("indice KB non allineato al DB"), "health");

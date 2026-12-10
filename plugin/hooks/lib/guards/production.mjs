@@ -27,7 +27,7 @@ const CLICK_VERBS = new Set(["CLICK", "NAVIGATE", "READ", "SELECT", "CHOOSE", "V
 
 // Sempre negato, in ogni passo. Fanno eccezione (vedi decide) solo l'invio da input/dialog e il caricamento dentro un passo
 // di scrittura, che poi autorizza prodWrite; il caricamento solo nel passo di verbo UPLOAD.
-function alwaysDenied(a, env) {
+function alwaysDenied(a, env, customer = null) {
   if (a.kind === "other") return `strumento del browser non classificato (${a.tool}${a.action ? ` action=${a.action}` : ""}): in produzione negato. ${PROD_NO_WRITE}`;
   if (a.kind === "script") return `in produzione non si eseguono script nella pagina. ${PROD_NO_WRITE}`;
   if (a.kind === "upload") return `caricamento di file in produzione solo dentro un passo di scrittura approvato con verbo UPLOAD. ${PROD_NO_WRITE}`;
@@ -35,7 +35,7 @@ function alwaysDenied(a, env) {
   if (a.submits) return `invio (Enter/submit) in produzione fuori da un passo di scrittura approvato. ${PROD_NO_WRITE}`;
   if (a.emulation) return `emulazione di rete o intestazioni (userAgent, extraHttpHeaders, networkConditions) in produzione. ${PROD_NO_WRITE}`;
   if (a.kind === "navigate" && a.history) return a.historyKind === "reload" ? `ricaricare la pagina in produzione può ripetere un invio (POST). ${PROD_NO_WRITE}` : null;
-  if (a.kind === "navigate") return urlRefusal(a.url, env);
+  if (a.kind === "navigate") return urlRefusal(a.url, env, { customer });
   return null;
 }
 
@@ -59,11 +59,11 @@ export const decide = browserGuarded(G, async (ctx, no) => {
   if (s?.env?.type !== "prod") return null;
   const { env, reason } = declaredEnv(ctx);
   if (!env) return no(reason);
-  if (env.type !== "prod") return no("ambiente di sessione incoerente con environments.yaml: riesegui /use env");
+  if (env.type !== "prod") return no(`ambiente di sessione incoerente con environments.yaml: riesegui /jaggaer-virtual-consultant:use env ${env.id}`);
   // le letture e la navigazione non toccano nulla: valgono senza guardare il piano (un piano in stato anomalo non le blocca)
   const touches = ctx.actions.filter((a) => a.kind === "input" || a.kind === "click" || a.kind === "upload" || a.submits);
   if (!touches.length) {
-    for (const a of ctx.actions) { const r = alwaysDenied(a, env); if (r) return no(r); }
+    for (const a of ctx.actions) { const r = alwaysDenied(a, env, ctx.customer); if (r) return no(r); }
     return null;
   }
   let st = null;
@@ -75,7 +75,7 @@ export const decide = browserGuarded(G, async (ctx, no) => {
     // nel passo di verbo UPLOAD; ogni altro tipo (script, strumento non classificato, emulazione, reload) mai
     if (writeStep && ((a.kind === "input" || a.kind === "dialog") && a.submits)) continue;
     if (writeStep && a.kind === "upload" && st.step.verb === "UPLOAD") continue;
-    const r = alwaysDenied(a, env); if (r) return no(r);
+    const r = alwaysDenied(a, env, ctx.customer); if (r) return no(r);
   }
   if (!st) return no(`nessun piano attivo: in produzione input, click e caricamenti solo dentro un passo di piano. ${PROD_NO_WRITE}`);
   const { step } = st;

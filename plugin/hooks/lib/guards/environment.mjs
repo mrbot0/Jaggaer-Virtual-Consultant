@@ -25,7 +25,7 @@ import { readFileSync, statSync, mkdirSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath, join as joinPath } from "node:path";
 import { callKey } from "../ref-history.mjs";
 import { guardContext, denyAudited } from "./common.mjs";
-import { browserGuarded, declaredEnvFresh, urlRefusal, outputRefusal, SCRIPT_DENIED, claudeEffectRefusal } from "./browser.mjs";
+import { browserGuarded, declaredEnvFresh, urlRefusal, outputRefusal, navigateCall, CORRECTED_FROM, SCRIPT_DENIED, claudeEffectRefusal } from "./browser.mjs";
 import { isBrowserTool, mcpServer } from "../browser-tools.mjs";
 import { updateSessionFile } from "../session-state.mjs";
 import { allows } from "../policy.mjs";
@@ -36,7 +36,16 @@ const ALLOW = new Set(ALLOW_FILE.servers);
 // 19/11/2026 (revisione di sicurezza): strumenti singoli ammessi (nome esatto mcp__<server>__<strumento>) per i server di cui
 // solo alcuni strumenti sono innocui (ccd_session: capitoli sì, attività che avviano altre sessioni no)
 const ALLOW_TOOLS = new Set(ALLOW_FILE.tools ?? []);
-const NAVIGATE_FIRST = "URL della pagina corrente ignoto (nessuna navigazione registrata, o scheda/pagina cambiata): esegui prima navigate verso un host dichiarato dell'ambiente";
+// 10/12/2026 (punto 3 del piano velocità e stabilità; replay: 2131 dinieghi «URL ignoto» a cascata, l'agente riprovava il click):
+// il motivo dice la chiamata di navigazione esatta della stessa famiglia (hooks/lib/guards/browser.mjs, navigateCall).
+const NAVIGATE_FIRST = "URL della pagina corrente ignoto (nessuna navigazione registrata, o scheda/pagina cambiata)";
+const navigateFirst = (ctx, env, a) => {
+  const call = navigateCall(ctx, a, env);
+  return call ? `${NAVIGATE_FIRST}: naviga prima con ${call} (o verso un'altra pagina di un host dichiarato), poi ripeti l'azione`
+    : `${NAVIGATE_FIRST}: esegui prima navigate verso un host dichiarato dell'ambiente`;
+};
+// Comando esatto della verifica dell'impronta (come commands/use.md), con il percorso del plugin e la sessione.
+const envCheckCommand = (ctx, env) => `node "${String(ctx.plugin).replace(/\\/g, "/")}/scripts/chrome/env-check.mjs" --env ${env.id} --snapshot <file> --write-session --session ${ctx.sid} --json`;
 
 function hrefOf(url) { try { return new URL(url.trim()).href; } catch { return null; } }
 
@@ -48,12 +57,12 @@ function check(ctx, env, a, st) {
   const can = (cap) => allows(ctx.session, cap, env.type);
   if (a.kind === "other" && !can("strumenti_non_classificati")) return `strumento o parametri del browser non classificati (${a.tool ?? ctx.tool}${a.action ? ` action=${a.action}` : ""}${a.unknownKeys ? ` chiavi: ${a.unknownKeys.join(", ")}` : ""}): negato per default`;
   if (a.kind === "script" && !can("script_nella_pagina")) return SCRIPT_DENIED;
-  const out = outputRefusal(ctx, a.outputs);
+  const out = outputRefusal(ctx, a.outputs, a);
   if (out) return out;
   const tab = a.tab ?? null;
   const freeNav = can("navigazione_libera");
   if (a.kind === "navigate" && !a.history) {
-    const r = freeNav ? null : urlRefusal(a.url, env);
+    const r = freeNav ? null : urlRefusal(a.url, env, { customer: ctx.customer });
     if (r) return r;
     if (a.switches) { st.url = null; st.tab = null; } else { st.url = hrefOf(a.url); st.tab = tab; }
     st.changed = true;
@@ -61,18 +70,21 @@ function check(ctx, env, a, st) {
   }
   // l'URL corrente, se noto, deve essere di un host dichiarato
   if (st.url && !freeNav) {
-    const r = urlRefusal(st.url, env);
-    if (r) return `pagina corrente fuori dall'ambiente dichiarato (${r}): torna con navigate su un host dichiarato`;
+    const r = urlRefusal(st.url, env, { remedy: false });
+    if (r) return `pagina corrente fuori dall'ambiente dichiarato (${r}): torna su un host dichiarato con ${navigateCall(ctx, a, env) ?? "navigate"}`;
   }
   if (a.kind === "read") {
     if (a.switches) { st.url = null; st.tab = null; st.changed = true; }
     return null;
   }
   // storia della scheda e azioni con effetto
-  if (!env.verified && !can("ambiente_non_verificato")) return `ambiente ${env.id} dichiarato ma non verificato: esegui env-check (impronta a ≥ 2 segnali) prima di azioni diverse da navigazione verso un URL e lettura (§51.2)`;
-  if (!st.url && !can("url_ignoto")) return NAVIGATE_FIRST;
+  if (!env.verified && !can("ambiente_non_verificato")) return `ambiente ${env.id} dichiarato ma non verificato: esegui env-check (impronta a ≥ 2 segnali) prima di azioni diverse da navigazione verso un URL e lettura (§51.2) — salva uno snapshot completo della pagina in un file della cartella snapshots/ della sessione, poi ${envCheckCommand(ctx, env)}`;
+  if (!st.url && !can("url_ignoto")) return navigateFirst(ctx, env, a);
   if (a.kind === "navigate" && a.history && a.historyKind !== "reload") { st.url = null; st.changed = true; }
-  if (tab !== (st.tab ?? null) && !can("scheda_diversa")) return `scheda diversa da quella della navigazione registrata (${tab ?? "scheda attiva"} ≠ ${st.tab ?? "scheda attiva"}): naviga prima in questa scheda`;
+  if (tab !== (st.tab ?? null) && !can("scheda_diversa")) {
+    const call = navigateCall(ctx, a, env);
+    return `scheda diversa da quella della navigazione registrata (${tab ?? "scheda attiva"} ≠ ${st.tab ?? "scheda attiva"}): naviga prima in questa scheda${call ? ` con ${call}` : ""}`;
+  }
   return null;
 }
 
@@ -114,8 +126,10 @@ function snapshotFileMarker(ctx) {
     try { before = statSync(path).mtimeMs; } catch { before = null; }
     try { mkdirSync(joinPath(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid, "snapshots"), { recursive: true }); } catch { /* lo crea lo strumento */ }
     const key = callKey(ctx.input);
+    // 10/12/2026 (punto 2): percorso riscritto dal pre-dispatch ⇒ anche quello chiesto dal modello (vedi observe/snapshot-file.mjs)
+    const from = ctx.input?.[CORRECTED_FROM]?.field === "filePath" && typeof ctx.input[CORRECTED_FROM].from === "string" ? ctx.input[CORRECTED_FROM].from : null;
     updateSessionFile(ctx.sessionFile, (s) => {
-      const calls = { ...(s.browser?.snapshot_calls ?? {}), [key]: { path, ts: Date.now(), before } };
+      const calls = { ...(s.browser?.snapshot_calls ?? {}), [key]: { path, ts: Date.now(), before, ...(from ? { from } : {}) } };
       s.browser = { ...(s.browser ?? {}), snapshot_calls: Object.fromEntries(Object.entries(calls).slice(-SNAPSHOT_CALLS_MAX)) };
     });
   } catch { /* nessun marcatore */ }
@@ -126,7 +140,7 @@ function mcpOther(input, env) {
   if (!ctx.jvc || !ctx.session?.env) return null;
   const server = mcpServer(ctx.tool);
   if ((server && ALLOW.has(server)) || ALLOW_TOOLS.has(ctx.tool)) return null;
-  return denyAudited(ctx, G, `server MCP ${server ?? ctx.tool} non ammesso con un ambiente dichiarato: non è una famiglia del browser classificata né è in hooks/lib/mcp-allowlist.json del plugin (uno strumento non classificato può agire sul tenant)`);
+  return denyAudited(ctx, G, `server MCP ${server ?? ctx.tool} non ammesso con un ambiente dichiarato: non è una famiglia del browser classificata né è in hooks/lib/mcp-allowlist.json del plugin (uno strumento non classificato può agire sul tenant): non riprovarlo, usa i server del browser del plugin (chrome-devtools, playwright) o fai a meno di questo strumento`);
 }
 
 export function decide(input, env = process.env) {
