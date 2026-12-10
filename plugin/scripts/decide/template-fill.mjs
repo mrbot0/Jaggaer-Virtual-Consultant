@@ -19,7 +19,7 @@ import { isMain } from "../lib/is-main.mjs";
 import { confineInputs, DATA_FILE_MAX } from "../lib/text-file.mjs";
 
 const OUT = /^runs\/RUN\.[A-Z0-9]{4}\.\d{8}\.\d{4}\.[A-Z0-9]{3}\/import\/[A-Za-z0-9._-]+\.xlsx$/;
-const TPL = /^C\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.TPL\.\d{4}$/;
+const TPL = /^C\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.TPL\.(?:\d{4}|[1-9]\d{4})$/;
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const colName = (c) => { let s = ""; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
 // i caratteri di controllo non ammessi in XML 1.0 si tolgono (un valore con \u0000 renderebbe il file illeggibile)

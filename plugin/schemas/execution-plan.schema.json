@@ -21,7 +21,7 @@
         { "type": "array", "items": { "type": "string", "pattern": "^STR-[A-Z-]+$" }, "minItems": 1 }
       ]
     },
-    "subject": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.\\d{4}(\\.v\\d+)?$" },
+    "subject": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$" },
     "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } },
     "evidence": {
       "type": "array",
@@ -79,7 +79,7 @@
   },
   "$defs": {
     "verb": { "enum": ["NAVIGATE", "CLICK", "FILL", "CHOOSE", "SELECT", "TOGGLE", "UPLOAD", "SAVE", "SUBMIT", "WAIT", "VERIFY", "READ", "CAPTURE", "ASK", "DELETE"] },
-    "sel": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.SEL\\.\\d{4}(\\.v\\d+)?$" },
+    "sel": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.SEL\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$" },
     "target": {
       "oneOf": [
         { "$ref": "#/$defs/sel" },
@@ -94,7 +94,7 @@
         "n": { "type": "integer", "minimum": 1 },
         "verb": { "$ref": "#/$defs/verb" },
         "target": { "$ref": "#/$defs/target" },
-        "check": { "type": "string", "pattern": "^(NRT\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.\\d{4}|[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.CHK\\.\\d{4}(\\.v\\d+)?)$" },
+        "check": { "type": "string", "pattern": "^(NRT\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.(?:\\d{4}|[1-9]\\d{4})|[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.CHK\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?)$" },
         "data": {},
         "file": {
           "type": "object", "required": ["path", "sha256", "rows"], "additionalProperties": false,
@@ -114,8 +114,8 @@
           "description": "Perimetro di un passo di configurazione (ACT-CFG-CHANGE): oggetto governato, area CL-CFG e livello DT-007 (verde/giallo/rosso). guard-config-scope lo confronta con config_levels dell'ambiente e con remediation-scope.yaml.",
           "additionalProperties": false,
           "properties": {
-            "object": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.CFG\\.\\d{4}(\\.v\\d+)?$" },
-            "governs": { "type": "array", "description": "WP09b: tutti gli oggetti governati dalla CFP (object compreso); guard-config-scope richiede uno snapshot che li copra tutti (§28.1, S.STD.ADM.CHK.0051).", "items": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.CFG\\.\\d{4}(\\.v\\d+)?$" } },
+            "object": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.CFG\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$" },
+            "governs": { "type": "array", "description": "WP09b: tutti gli oggetti governati dalla CFP (object compreso); guard-config-scope richiede uno snapshot che li copra tutti (§28.1, S.STD.ADM.CHK.0051).", "items": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.CFG\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$" } },
             "area": { "type": "string", "pattern": "^CL-CFG-\\d{3}$" },
             "level": { "enum": ["verde", "giallo", "rosso"] },
             "dec": { "type": "string" }

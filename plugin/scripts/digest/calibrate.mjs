@@ -39,7 +39,7 @@ function verifiedDecs(db, table, { customer, shape, cluster } = {}) {
   if (cluster) { where.push("d.subject_cluster = ?"); args.push(cluster); }
   return db.prepare(`select d.code, d.inputs, d.priors, d.outcome, d.agent, d.at, o.result, c.confidence
     from decisions d join outcomes o on o.decision_code = d.code left join decision_context c on c.decision_code = d.code
-    where ${where.join(" and ")} order by d.code`).all(...args);
+    where ${where.join(" and ")} order by code_key(d.code)`).all(...args);
 }
 
 function shifted(table, boundary, to) {

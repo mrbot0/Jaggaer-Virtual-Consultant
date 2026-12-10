@@ -52,7 +52,8 @@ export function learnTemplate({ ws, customer, scope, file, object, page = null, 
   const prefix = `C.${customer}.${scope}.TPL.`;
   const yamls = readdirSync(d).filter((f) => f.startsWith(prefix) && f.endsWith(".yaml"));
   const existing = yamls.map((f) => { try { return YAML.parse(readFileSync(join(d, f), "utf8")); } catch { return null; } }).find((x) => x && norm(x.object) === norm(object));
-  const maxSeq = yamls.reduce((m, f) => Math.max(m, Number(f.slice(prefix.length, prefix.length + 4)) || 0), 0);
+  // SEQ intero (4 o 5 cifre, punto 5 del piano), non i primi 4 caratteri dopo il prefisso
+  const maxSeq = yamls.reduce((m, f) => Math.max(m, Number(/^(\d{4}|[1-9]\d{4})\.yaml$/.exec(f.slice(prefix.length))?.[1]) || 0), 0);
   const code = existing?.id ?? `${prefix}${String(maxSeq + 1).padStart(4, "0")}`;
   const item = { id: code, type: "TPL", object: String(object).trim(), kind, module, page, source, file: `templates/files/${code}.xlsx`,
     sha256: createHash("sha256").update(blank).digest("hex"), sheet: sec.title, header_row: headerRow, columns, learned_at: now.toISOString().slice(0, 10) };

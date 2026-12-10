@@ -183,7 +183,7 @@ export async function promote({ ws, code, customer, to = null, approval = null, 
     const g = findGrant(reg.records, { kind: "promote", target: code, token: approval, now: now.getTime() });
     if (!g.ok) throw E3(`approvazione non valida: ${g.reason}`);
     // Un item S non cita item di un cliente: i riferimenti vanno prima promossi (o sostituiti con i loro S).
-    const own = new RegExp(String.raw`\b[CL]\.${customer}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}(?:\.v\d+)?\b`, "g");
+    const own = new RegExp(String.raw`\b[CL]\.${customer}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?\b`, "g");
     const cited = [...new Set((JSON.stringify({ ...src, id: null }).match(own) ?? []))];
     if (cited.length) throw E3(`l'item cita item del cliente (${cited.slice(0, 5).join(", ")}${cited.length > 5 ? ", …" : ""}): un item S non cita il livello cliente — promuovi prima i riferimenti o sostituiscili con i loro S`);
     // §22.2: mai un item contraddetto; §22 passo 6: solo un candidato della digestione (DT-010) in attesa di approvazione.

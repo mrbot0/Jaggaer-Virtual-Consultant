@@ -8,7 +8,7 @@ import { REGISTRY } from "./codes.mjs";
 import { InvalidFacetError } from "./find.mjs";
 
 const FACET_KEY_RE = /^F(1[0-5]|[1-9])$/;
-export const ITEM_CODE_RE = /\b[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}(?:\.v\d+)?\b/g;
+export const ITEM_CODE_RE = /\b[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?\b/g;
 // Nomi leggibili degli scope del registro (§3); le estensioni li portano in kb/scopes.yaml (§49.3).
 export const SCOPE_NAMES = Object.freeze({ CAT: "Cataloghi", SRC: "Sourcing", VEN: "Fornitori", CON: "Contratti", P2P: "Procure-to-pay",
   INV: "Fatture", QLT: "Qualità", ANL: "Analytics", ADM: "Amministrazione", XSC: "Trasversale" });
@@ -24,7 +24,7 @@ export function related(db, code, { kind = null, top = 20 } = {}) {
   if (kind) { where += " and r.kind = ?"; args.push(kind); }
   const rows = db.prepare(`select r.from_code, r.to_code, r.kind, i.title, i.summary, coalesce(i.weight, 0) as weight, i.status
     from relations r left join items i on i.code = case when r.from_code = ? then r.to_code else r.from_code end
-    where ${where} order by weight desc, r.kind, r.from_code, r.to_code limit ?`).all(code, ...args, top + 1);
+    where ${where} order by weight desc, r.kind, code_key(r.from_code), code_key(r.to_code) limit ?`).all(code, ...args, top + 1);
   const items = rows.slice(0, top).map((r) => ({
     code: r.from_code === code ? r.to_code : r.from_code, direction: r.from_code === code ? "out" : "in", kind: r.kind,
     title: r.title ?? null, summary: r.summary ?? null, weight: r.weight, status: r.status ?? null, exists: r.title != null,
@@ -69,7 +69,7 @@ export function clusters(db, { family = null, status = null, top = 200 } = {}) {
 // ---- contradictions [--open] ----
 export function contradictions(db, { open = false, top = 100 } = {}) {
   const where = open ? `where lower(coalesce(status, '')) in (${OPEN_CTR.map(() => "?").join(",")}) or (status is null and resolution is null)` : "";
-  const rows = db.prepare(`select code, a_code, b_code, facet, resolution, status from contradictions ${where} order by code limit ?`).all(...(open ? OPEN_CTR : []), top + 1);
+  const rows = db.prepare(`select code, a_code, b_code, facet, resolution, status from contradictions ${where} order by code_key(code) limit ?`).all(...(open ? OPEN_CTR : []), top + 1);
   return { items: rows.slice(0, top), truncated: rows.length > top };
 }
 
@@ -101,7 +101,7 @@ export function scopes(db, { roots = [] } = {}) {
 // ---- handoffs [--validate] ----
 function hndFile(root, row) { return root && row.path ? join(root, row.path) : null; }
 export function handoffs(db, { root = null, scope = null } = {}) {
-  const rows = db.prepare("select code, scope, path, status from items where type = 'HND' and status <> 'deprecato' order by code").all();
+  const rows = db.prepare("select code, scope, path, status from items where type = 'HND' and status <> 'deprecato' order by code_key(code)").all();
   const items = [];
   for (const r of rows) {
     const f = hndFile(root, r);
@@ -146,7 +146,7 @@ export function graph(db, { root = null, scope = null, known = null, top = 50 } 
     try { for (const r of db.prepare(`select code from ${t}`).all()) registered.add(r.code); } catch { /* tabella assente in un DB vecchio */ }
   }
   const hasS = [...all.keys()].some((c) => c.startsWith("S."));
-  const items = db.prepare(`select code, scope, type, path from items where status <> 'deprecato'${scope ? " and scope = ?" : ""} order by code`).all(...(scope ? [scope] : []));
+  const items = db.prepare(`select code, scope, type, path from items where status <> 'deprecato'${scope ? " and scope = ?" : ""} order by code_key(code)`).all(...(scope ? [scope] : []));
   const rel = db.prepare("select to_code from relations where from_code = ?");
   const pairs = new Set();
   const refsOf = new Map();

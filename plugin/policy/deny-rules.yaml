@@ -80,7 +80,7 @@ sanctioned:
     allow_help: true
     require_args: ["--customer"]
     requires_if: { "--to": ["--approval"] }
-    positional: ['^promote$', '^[CL]\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}(\.v\d+)?$']
+    positional: ['^promote$', '^[CL]\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$']
     flags: { "--customer": '^[A-Z0-9]{4}$', "--to": '^product$', "--approval": '^[0-9a-f]{12,64}$', "--session": '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$', "--json": null, "--help": null }
     approvals: { kind: promote, tokens: ["--approval"], target_arg: 1, when: "--to" }
     reason: "kb promote si invoca solo come `node <plugin>/scripts/kb/kb.mjs promote <codice> --customer <C> [--to product --approval <token>]`; l'approvazione della promozione a S la conferma il guard nel transcript"
@@ -91,7 +91,7 @@ sanctioned:
     allow_help: true
     require_args: ["--customer"]
     requires_if: { "--to": ["--approval"] }
-    positional: ['^promote$', '^[CL]\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}(\.v\d+)?$']
+    positional: ['^promote$', '^[CL]\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$']
     flags: { "--customer": '^[A-Z0-9]{4}$', "--to": '^product$', "--approval": '^[0-9a-f]{12,64}$', "--session": '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$', "--json": null, "--help": null }
     approvals: { kind: promote, tokens: ["--approval"], target_arg: 1, when: "--to" }
     reason: "lifecycle.mjs promote si invoca solo nella forma esatta (come kb promote); l'approvazione della promozione a S la conferma il guard nel transcript"
@@ -101,7 +101,7 @@ sanctioned:
     first_arg: promote
     allow_help: true
     require_args: ["--customer", "--approval"]
-    positional: ['^promote$', '^[CL]\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}(\.v\d+)?$']
+    positional: ['^promote$', '^[CL]\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$']
     flags: { "--customer": '^[A-Z0-9]{4}$', "--to": '^product$', "--approval": '^[0-9a-f]{12,64}$', "--session": '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$', "--json": null, "--help": null }
     approvals: { kind: promote, tokens: ["--approval"], target_arg: 1 }
     reason: "learn promote (sempre verso product/) si invoca solo come `node <plugin>/scripts/digest/learn.mjs promote <codice> --customer <C> --approval <token>`; l'approvazione la conferma il guard nel transcript"

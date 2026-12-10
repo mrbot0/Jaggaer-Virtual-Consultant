@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["id", "type", "title", "kind", "genre", "origin", "languages", "scopes", "structure", "units", "reliability", "ingestion"],
   "properties": {
-    "id": { "type": "string", "pattern": "^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.DOC\\.\\d{4}(\\.v\\d+)?$" },
+    "id": { "type": "string", "pattern": "^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.DOC\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$" },
     "type": { "const": "DOC" },
     "title": { "type": "string", "minLength": 1 },
     "kind": { "enum": ["manuale-utente", "guida-admin", "doc-progetto", "doc-configurazione-cliente", "spec-integrazione", "config-export", "release-notes", "training-deck", "registrazione", "thread-email", "set-screenshot", "help-online", "tenant-survey", "dati-import"] },

@@ -37,7 +37,7 @@ const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/\p{M
 const PROVENANCE_KEYS = new Set(["source", "sources", "confirmed_by", "genre", "citation", "verified_at", "observed_at", "recorded_at", "kind", "modality"]);
 const flat = (v) => (v === null || v === undefined || typeof v === "boolean" ? "" : typeof v === "object"
   ? (Array.isArray(v) ? v.map(flat).join(" ") : Object.entries(v).filter(([k]) => !PROVENANCE_KEYS.has(k)).map(([, x]) => flat(x)).join(" ")) : String(v));
-export const INTERNAL_CODE_RE = /\b(?:[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}(?:\.v\d+)?(?:\.[A-Z0-9_]+)?|U\.[A-Z0-9]+\.\d{4,}|CL-[A-Z]+(?:-[A-Z]+)*-\d{3})\b/g;
+export const INTERNAL_CODE_RE = /\b(?:[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?(?:\.[A-Z0-9_]+)?|U\.[A-Z0-9]+\.\d{4,}|CL-[A-Z]+(?:-[A-Z]+)*-\d{3})\b/g;
 export const claimTextOf = (v) => flat(v).replace(INTERNAL_CODE_RE, " ").replace(/\s+/g, " ").trim();
 
 // WP09b (carry WP09a): (1) il segno meno di un numero fa parte del token ("-5" ≠ "5"), riconosciuto solo quando il

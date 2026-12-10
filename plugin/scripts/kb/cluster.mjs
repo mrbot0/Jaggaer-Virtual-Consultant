@@ -89,7 +89,7 @@ export function loadItem(db, code, { root } = {}) {
   const facets = { ...(content.facets ?? {}), ...JSON.parse(r.facets), F12: r.status };
   return { ...content, id: r.code, type: r.type, facets };
 }
-const members = (db, code) => db.prepare("select item_code from cluster_members where cluster_code = ? order by item_code").all(code).map((r) => r.item_code);
+const members = (db, code) => db.prepare("select item_code from cluster_members where cluster_code = ? order by code_key(item_code)").all(code).map((r) => r.item_code);
 
 // ——— operazioni ———
 // La DEC di DT-005 (log_as: DEC) è scritta con lo stesso percorso di dt-eval
@@ -295,7 +295,7 @@ function rng(seed) {
 export function sample(db, family, { pct = 10, seed } = {}) {
   if (seed === undefined || seed === null || seed === "") throw new PolicyError("il campionamento richiede un seed (riproducibile)");
   const pop = db.prepare(`select m.cluster_code as cluster, m.item_code as item from cluster_members m join clusters c on c.code = m.cluster_code
-    where c.family = ? order by m.cluster_code, m.item_code`).all(family);
+    where c.family = ? order by m.cluster_code, code_key(m.item_code)`).all(family);
   const k = pop.length ? Math.ceil((pop.length * pct) / 100) : 0;
   const next = rng(seed);
   const idx = pop.map((_, i) => i);

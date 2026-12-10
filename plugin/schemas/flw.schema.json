@@ -81,12 +81,12 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.HND\\.\\d{4}(\\.v\\d+)?$"
+            "pattern": "^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.HND\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$"
           }
         },
         "derives_from": {
           "type": "string",
-          "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.FLW\\.\\d{4}(\\.v\\d+)?$"
+          "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.FLW\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$"
         },
         "deviations": {
           "type": "array",

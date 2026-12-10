@@ -48,7 +48,7 @@ const AUTONOMY_WORD = { alto: "ALTA", medio: "MEDIA", basso: "BASSA" };
 // WP09d: approvazioni amministrative (non legate a un piano). Il bersaglio è nel record (target); purge richiede il
 // nome dichiarato (due approvazioni con frase, da due nomi diversi: §54.4, §56.8); promozione a product/ (§22.2, §29.6)
 // e retention (§54.4, 1 approvazione) lo accettano facoltativo.
-const ITEM_CODE = "[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.\\d{4}(?:\\.v\\d+)?";
+const ITEM_CODE = "[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.(?:\\d{4}|[1-9]\\d{4})(?:\\.v\\d+)?";
 const RE_PURGE = new RegExp(`^APPROVO PURGE ([A-Z0-9]{4})(?: DA (${NAME}))?$`, "u");
 const RE_PROMO = new RegExp(`^APPROVO PROMOZIONE (${ITEM_CODE})(?: DA (${NAME}))?$`, "u");
 const RE_RETENTION = new RegExp(`^APPROVO RETENTION ([A-Z0-9]{4})(?: DA (${NAME}))?$`, "u");

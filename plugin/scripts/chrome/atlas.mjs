@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { normLabel } from "./snapshot-parse.mjs";
 import { readYamlDirCached } from "../lib/yaml-dir-cache.mjs";
 
-export const SEL_RE = /^([SCL])\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.SEL\.\d{4}(\.v\d+)?$/;
+export const SEL_RE = /^([SCL])\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.SEL\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
 
 const scalar = (v) => {
   if (v == null) return null;
@@ -153,7 +153,7 @@ export function atlasMatch(atlas, el, { page = null, norm = undefined } = {}) {
 // Sensibilità di un FLD (§19.20, identity.sensitivity): pii, commercial o redact_in_evidence ⇒ il valore
 // si maschera per selettore. Il FLD è in kb/scopes/<SCOPE>/fields/<codice>.yaml (prodotto o cliente).
 // Lettura leggera del blocco `sensitivity:`; file assente ⇒ null (non sensibile per quanto noto).
-const FLD_RE = /^([SCL])\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.FLD\.\d{4}(\.v\d+)?$/;
+const FLD_RE = /^([SCL])\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.FLD\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
 export function fieldSensitivity(ws, code, customer) {
   const m = typeof code === "string" ? FLD_RE.exec(code) : null;
   if (!m) return null;

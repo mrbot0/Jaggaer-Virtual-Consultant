@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["id", "type", "object", "source", "file", "sha256", "sheet", "header_row", "columns"],
   "properties": {
-    "id": { "type": "string", "pattern": "^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.TPL\\.\\d{4}$" },
+    "id": { "type": "string", "pattern": "^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.TPL\\.(?:\\d{4}|[1-9]\\d{4})$" },
     "type": { "const": "TPL" },
     "object": { "type": "string", "minLength": 1, "description": "oggetto che il template carica (es. \"data element\", \"workflow\")" },
     "kind": { "enum": ["config", "data"], "description": "revisione finale (Ruling F1): config = oggetti di configurazione (in produzione l'import chiede l'istantanea dei dati attuali e compensazioni restore), data = record di business. Assente nelle voci vecchie ⇒ config (fail-closed)." },

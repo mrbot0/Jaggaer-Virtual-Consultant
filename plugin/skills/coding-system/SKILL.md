@@ -18,11 +18,13 @@ LIVELLO  S (prodotto standard) · C (documentazione del cliente) · L (appreso: 
 CLIENTE  STD per il livello S; altrimenti il codice di 4 caratteri del cliente attivo
 SCOPE    CAT · SRC · VEN · CON · P2P · INV · QLT · ANL · ADM · XSC
 TIPO     tre lettere dal registro (schemas/registry.json)
-SEQ      4 cifre, assegnate dal DB — mai inventate
+SEQ      assegnato dal DB — mai inventato: 4 cifre con zeri iniziali fino a 9999 (0001…9999), poi 5 cifre
+         senza zeri iniziali (10000…99999); una sola forma per numero (01234 non è un codice). L'ordine è numerico:
+         C.X.ADM.SEL.9999 viene prima di C.X.ADM.SEL.10000
 VER      facoltativa: un cambio incompatibile è una nuova versione, non un nuovo codice
 ```
 
-Altri formati: test `NRT.<CLIENTE>.<SCOPE>.<GENERE>.<SEQ>` con genere `POS NEG INT HND BSL CFG SMK OPS`; run
+Altri formati: test `NRT.<CLIENTE>.<SCOPE>.<GENERE>.<SEQ>` (stesso SEQ a 4 o 5 cifre) con genere `POS NEG INT HND BSL CFG SMK OPS`; run
 `RUN.<CLIENTE>.<AAAAMMGG>.<HHMM>.<SCOPE>`; sessione `SES.<CLIENTE>.<AAAAMMGG>.<SEQ>`.
 
 ## Il registro dei tipi (§5.3)

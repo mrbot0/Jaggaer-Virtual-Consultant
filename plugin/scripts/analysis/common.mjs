@@ -86,7 +86,7 @@ export function loadAnalysis(root, type, { scope = null } = {}) {
   const dir = join(root, "analysis", ANALYSIS_DIRS[type]);
   if (!existsSync(dir)) return [];
   const out = [];
-  for (const f of readdirSync(dir).filter((x) => new RegExp(`^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.${type}\\.\\d{4}\\.ya?ml$`).test(x)).sort()) {
+  for (const f of readdirSync(dir).filter((x) => new RegExp(`^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.${type}\\.(?:\\d{4}|[1-9]\\d{4})\\.ya?ml$`).test(x)).sort()) {
     let o;
     try { o = YAML.parse(readFileSync(join(dir, f), "utf8")); } catch { continue; }
     if (!o || o.type !== type) continue;

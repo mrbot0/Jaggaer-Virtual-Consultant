@@ -37,7 +37,7 @@ export function captureObjects(ws, customer, env, { input = null } = {}) {
   if (db) {
     try {
       let rows = [];
-      try { rows = db.prepare("select code, payload from observations order by code").all(); } catch { rows = []; }
+      try { rows = db.prepare("select code, payload from observations order by code_key(code)").all(); } catch { rows = []; }
       for (const r of rows) {
         const p = parse(r.payload);
         if (!p || (p.env && p.env !== env)) continue;

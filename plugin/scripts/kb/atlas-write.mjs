@@ -249,7 +249,7 @@ export function writeDraft({ ws, customer, scope, draft, tolerant = false, index
 export function enrichField({ ws, customer, scope, code, options = [], mandatory = null, ambiguous = false }) {
   // seconda revisione: solo un FLD del cliente attivo e dello scope, nel file che porta il suo codice
   if (!/^[A-Z0-9]{4}$/.test(String(customer)) || !SCOPES.has(scope)) return false;
-  if (!new RegExp("^C\\." + customer + "\\." + scope + "\\.FLD\\.\\d{4}$").test(String(code))) return false;
+  if (!new RegExp("^C\\." + customer + "\\." + scope + "\\.FLD\\.(?:\\d{4}|[1-9]\\d{4})$").test(String(code))) return false;
   const file = itemFile(ws, code, customer);
   if (!file || !existsSync(file)) return false;
   const cur = YAML.parse(readFileSync(file, "utf8"));

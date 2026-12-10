@@ -11,7 +11,7 @@
     "error_class": { "enum": ["E1", "E2", "E3", "E4", "E5"], "description": "Tassonomia §47.1; E1 = policy (guard, scope, budget)." },
     "output": { "type": ["object", "null"] },
     "cognitive_trace": { "$ref": "cognitive-trace.schema.json" },
-    "lesson": { "type": "string", "pattern": "^L\\.[A-Z0-9]{4}\\.[A-Z0-9]{3}\\.LSN\\.\\d{4}(\\.v\\d+)?$" },
+    "lesson": { "type": "string", "pattern": "^L\\.[A-Z0-9]{4}\\.[A-Z0-9]{3}\\.LSN\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$" },
     "why": { "type": ["object", "null"] },
     "usage": {
       "type": "object",
@@ -39,7 +39,7 @@
         "kind": { "enum": ["A1", "A2", "A3", "action", "purge", "promote", "retention"] },
         "plan": { "type": "string", "pattern": "^PLAN\\.[A-Za-z0-9._-]+$" },
         "step": { "type": "integer", "minimum": 1 },
-        "target": { "type": "string", "pattern": "^([A-Z0-9]{4}|[SCL][.][A-Z0-9]{3,4}[.][A-Z0-9]{3}[.][A-Z]{3}[.][0-9]{4}([.]v[0-9]+)?)$" }
+        "target": { "type": "string", "pattern": "^([A-Z0-9]{4}|[SCL][.][A-Z0-9]{3,4}[.][A-Z0-9]{3}[.][A-Z]{3}[.](?:[0-9]{4}|[1-9][0-9]{4})([.]v[0-9]+)?)$" }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "enum": ["A1", "A2", "A3", "action"] } }, "required": ["kind"] }, "then": { "required": ["plan"] } },

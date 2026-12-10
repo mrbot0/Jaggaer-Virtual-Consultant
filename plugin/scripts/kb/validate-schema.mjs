@@ -96,7 +96,7 @@ export function privacyErrors(obj) {
   return out;
 }
 const fmtErr = (e) => `${e.instancePath || "/"} ${e.message}${e.params?.missingProperty ? ` (${e.params.missingProperty})` : ""}${e.params?.allowedValues ? ` (${e.params.allowedValues.join(" ")})` : ""}`;
-export const NRT_ID_RE = /^NRT\.(STD|[A-Z0-9]{4})\.([A-Z0-9]{3})\.(POS|NEG|INT|HND|BSL|CFG|SMK|OPS)\.(\d{4})$/;
+export const NRT_ID_RE = /^NRT\.(STD|[A-Z0-9]{4})\.([A-Z0-9]{3})\.(POS|NEG|INT|HND|BSL|CFG|SMK|OPS)\.(\d{4}|[1-9]\d{4})$/;
 
 export function validateCase(obj) {
   const v = validateWith("nrt-case.schema.json", obj);

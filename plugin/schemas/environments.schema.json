@@ -47,7 +47,7 @@
           "required": ["text_pattern"],
           "additionalProperties": false,
           "properties": {
-            "selector": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.SEL\\.\\d{4}(\\.v\\d+)?$" },
+            "selector": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.SEL\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$" },
             "text_pattern": { "type": "string", "minLength": 1 },
             "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{3,8}$" }
           }
@@ -57,7 +57,7 @@
           "required": ["value"],
           "additionalProperties": false,
           "properties": {
-            "selector": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.SEL\\.\\d{4}(\\.v\\d+)?$" },
+            "selector": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.SEL\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$" },
             "value": { "type": "string", "minLength": 1 }
           }
         },
@@ -94,7 +94,7 @@
             "config_rosso": { "type": "integer", "minimum": 1, "maximum": 3 }
           }
         },
-        "prod_allowed_red": { "type": "array", "default": [], "uniqueItems": true, "items": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.CFG\\.\\d{4}(\\.v\\d+)?$" } },
+        "prod_allowed_red": { "type": "array", "default": [], "uniqueItems": true, "items": { "type": "string", "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.CFG\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$" } },
         "evidence_profile": { "enum": ["standard", "strict"] },
         "budget_multiplier": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
         "second_approver_required": { "type": "boolean" },

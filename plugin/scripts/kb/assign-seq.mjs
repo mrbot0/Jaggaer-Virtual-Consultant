@@ -1,6 +1,8 @@
 import { readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { SEQ_RE_SOURCE } from "./codes.mjs";
 
+// SEQ a 4 cifre con zeri iniziali fino a 9999, poi 5 cifre (10000–99999, punto 5 del piano): padStart(4) dà entrambe.
 export function formatCode({ level, customer, scope, type, seq, version = 1 }) {
   return `${level}.${customer}.${scope}.${type}.${String(seq).padStart(4, "0")}${version > 1 ? `.v${version}` : ""}`;
 }
@@ -14,7 +16,10 @@ export function assignSeq(db, { level, customer, scope, type }, { table = "items
   if (!SEQ_TABLES.has(table)) throw new Error(`tabella non ammessa per assign-seq: ${table}`);
   return db.transaction(() => {
     const prefix = `${level}.${customer}.${scope}.${type}.`;
-    const row = db.prepare(`select max(cast(substr(code, length(?)+1, 4) as integer)) as m from ${table} where code like ? || '%'`).get(prefix, prefix);
+    // 10/12/2026 (punto 5 del piano): il SEQ intero dopo il prefisso (4 o 5 cifre; CAST si ferma al «.v<N>» della
+    // versione). Prima substr(…, 4): dopo C.X.ADM.SEL.10000 il massimo letto restava 9999 (i primi 4 caratteri di 10000
+    // sono 1000) e il prossimo codice tornava 10000, già usato.
+    const row = db.prepare(`select max(cast(substr(code, length(?)+1) as integer)) as m from ${table} where code like ? || '%'`).get(prefix, prefix);
     return (row?.m ?? 0) + 1;
   })();
 }
@@ -24,10 +29,12 @@ export function assignSeq(db, { level, customer, scope, type }, { table = "items
 // si inventavano, con il rischio di collidere con un item di kb/ o con un'altra bozza. I prossimi `count` codici liberi:
 // oltre il massimo SEQ di items (e di doc_profiles per i DOC), dei file di kb/ non ancora indicizzati (kbDir) e delle
 // bozze in <inbox>/<S>/digested/. Non prenota nulla: il codice è occupato quando la bozza è scritta (subito dopo).
+const FILE_SEQ = new RegExp(`^(${SEQ_RE_SOURCE})(?:\\.v\\d+)?\\.ya?ml$`);
+const CODE_SEQ = new RegExp(`\\.${SEQ_RE_SOURCE}$`);
 const fileSeqs = (dir, prefix) => {
   if (!dir || !existsSync(dir)) return [];
   const out = [];
-  for (const f of readdirSync(dir)) if (f.startsWith(prefix)) { const m = /^(\d{4})(?:\.v\d+)?\.ya?ml$/.exec(f.slice(prefix.length)); if (m) out.push(Number(m[1])); }
+  for (const f of readdirSync(dir)) if (f.startsWith(prefix)) { const m = FILE_SEQ.exec(f.slice(prefix.length)); if (m) out.push(Number(m[1])); }
   return out;
 };
 export function nextCodes(db, { level, customer, scope, type }, { inbox = null, kbDir = null, count = 1 } = {}) {
@@ -39,5 +46,5 @@ export function nextCodes(db, { level, customer, scope, type }, { inbox = null, 
   if (kbDir) seqs.push(...fileSeqs(kbDir, prefix));
   const start = Math.max(0, ...seqs) + 1;
   const n = Math.max(1, Math.min(50, Math.trunc(Number(count) || 1)));
-  return Array.from({ length: n }, (_, i) => formatCode({ ...key, seq: start + i })).filter((c) => /\.\d{4}$/.test(c));
+  return Array.from({ length: n }, (_, i) => formatCode({ ...key, seq: start + i })).filter((c) => CODE_SEQ.test(c));
 }

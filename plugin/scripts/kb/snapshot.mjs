@@ -32,8 +32,8 @@ import { openDb } from "./db.mjs";
 import { ID_SEG } from "../chrome/snapshot-parse.mjs";
 
 export class SnapshotError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
-const CFG_RE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.CFG\.\d{4}(\.v\d+)?$/;
-const OBS_RE = /^L\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.OBS\.\d{4}$/;
+const CFG_RE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.CFG\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
+const OBS_RE = /^L\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.OBS\.(?:\d{4}|[1-9]\d{4})$/;
 const MAX_OBS_ROWS = 500;
 
 // WP09b giro 1 (I2): l'AUTORITÀ sulle osservazioni è la riga che observe-append scrive nel DB del cliente (tabella

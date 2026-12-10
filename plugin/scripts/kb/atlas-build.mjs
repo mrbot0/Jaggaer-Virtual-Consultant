@@ -235,7 +235,7 @@ function scopeItems(ws, customer, scope, dir) {
 }
 
 // Voce dell'Atlas (forma di atlasIndex) da un SEL già letto: stessi campi e stessi ripieghi sulle strategie.
-const SEL_CODE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.SEL\.\d{4}(\.v\d+)?$/;
+const SEL_CODE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.SEL\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
 const str = (v) => (v === null || v === undefined ? null : String(v));
 function atlasEntry(code, o) {
   const s = Array.isArray(o.strategies) ? o.strategies : [];
@@ -313,7 +313,7 @@ export function atlasBuild({ ws, customer, scope, sid }) {
     if (!r) continue;
     add(r, sig);
     // un campo già memorizzato (sessione precedente) si arricchisce con ciò che questa sessione ha visto in più
-    for (const sk of r.skipped.filter((x) => x.type === "FLD" && /\.FLD\.\d{4}/.test(String(x.existing)))) {
+    for (const sk of r.skipped.filter((x) => x.type === "FLD" && /\.FLD\.(?:\d{4}|[1-9]\d{4})/.test(String(x.existing)))) {
       const it = items.find((i) => i.label === sk.label);
       if (it && guard(sig, "FLD-arricchimento", () => enrichField({ ws, customer, scope, code: sk.existing, options: it.options ?? [], mandatory: it.mandatory, ambiguous: !!it.ambiguous }))) updated.push(sk.existing);
     }
