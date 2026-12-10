@@ -174,8 +174,10 @@ test("bug 6: un sub-agente che premette `cd <cartella corrente> &&` (cd che non 
     const r = sh(c);
     assert.equal(decisionOf(r), null, `${c}: ${reasonOf(r)}`);
   }
-  assert.equal(decisionOf(sh(`cd product/kb/scopes/CAT && ls`)), "deny", "un cd verso un'altra cella resta negato");
-  assert.equal(decisionOf(sh(`cd "${S.ws}" && cd product/kb/scopes/CAT && ls`)), "deny");
+  // ciclo 2 di bug fixing (10/12/2026): in esplorazione la conoscenza di prodotto di ogni scope si legge (product/kb/scopes/CAT
+  // non è più «un'altra cella»); resta negato il cd verso un altro cliente
+  assert.equal(decisionOf(sh(`cd customers/BETA/kb/scopes/CAT && ls`)), "deny", "un cd verso un altro cliente resta negato");
+  assert.equal(decisionOf(sh(`cd "${S.ws}" && cd customers/BETA/kb/scopes/CAT && ls`)), "deny");
 });
 
 test("bug 7: guard-customer non legge la virgoletta di chiusura come parte del nome del cliente; un altro cliente resta negato", () => {
@@ -249,7 +251,8 @@ test("ciclo 3 (2): con il plugin sotto ~/.claude/plugins e il repository in una 
   const why = (r) => r?.hookSpecificOutput?.permissionDecisionReason ?? "";
   // comando composto con una scrittura che cita il plugin installato: non è una scrittura delle impostazioni (lo nega la
   // regola del codice del plugin, con la forma ammessa)
-  const comp = sh(`node "${p}/scripts/explore/explore.mjs" status --json > "${S.ws.replace(/\\/g, "/")}/customers/ACME/.sessions/sess-1/st.json"`);
+  // (ciclo 2 di bug fixing, 10/12/2026: la sola redirezione dell'uscita su un file di lavoro è ammessa; composto con `; echo`)
+  const comp = sh(`node "${p}/scripts/explore/explore.mjs" status --json > "${S.ws.replace(/\\/g, "/")}/customers/ACME/.sessions/sess-1/st.json"; echo fatto`);
   assert.equal(d(comp), "deny");
   assert.doesNotMatch(why(comp), /impostazioni di Claude Code/, why(comp));
   assert.match(why(comp), /una sola chiamata per comando/);
