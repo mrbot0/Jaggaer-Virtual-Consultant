@@ -288,15 +288,16 @@ function harvestState(input, { root, scope = "XSC", customer = null, write = tru
     return { file, rel, id, t0, buf, entry: { path: rel, doc_id: id, sha256: hash, size: buf.length } };
   };
   // la lettura in serie di un file preparato (anche il ripiego dei worker): parser, poi gli allegati di un .msg letto,
-  // uno alla volta subito dopo il padre (in memoria un figlio per volta)
+  // uno alla volta subito dopo il padre (in memoria un figlio per volta). buf null: duplicato certo di harvestAsync, che
+  // il contenuto non serve (se non risultasse duplicato, parseFile rilegge il file)
   const acceptSync = (p) => {
     const { file, rel, id, t0, buf, entry } = p;
-    const r = isDup(rel, entry.sha256, buf.length) ? null : parseFile(file, { id, relPath: rel, buffer: buf });
+    const r = isDup(rel, entry.sha256, entry.size) ? null : parseFile(file, { id, relPath: rel, buffer: buf });
     emit(settle(entry, r, t0), entry);
     if (entry.status === "parsed" && entry.format === "msg") {
       let mtime = null;
       try { mtime = statSync(file).mtime; } catch { /* sparito dopo la lettura */ }
-      const x = expandMsg({ file, rel, buf, depth: 0, mtime, idOf, limits, skip: (c) => isDup(c.rel, c.sha256, c.size), onChild: (c, cr) => {
+      const x = expandMsg({ file, rel, buf: buf ?? readFileSync(file), depth: 0, mtime, idOf, limits, skip: (c) => isDup(c.rel, c.sha256, c.size), onChild: (c, cr) => {
         const ce = childEntry(c);
         emit(settle(ce, cr, Date.now() - c.ms, c.residue ?? null), ce);
         return ce.status === "parsed" ? ce : null;
@@ -375,7 +376,8 @@ export function parseEntry({ file, rel, id, buf, limits = ATTACH_LIMITS, redacto
 
 // perf-4 (punto 7): tempo massimo della lettura di un file in un worker (allegati compresi) e tetto dell'heap di ogni
 // worker. Memoria della harvest con i worker ≈ jobs × WORKER_HEAP_MB (al più) + nel thread principale i risultati in
-// attesa dell'accettazione in ordine (al più 2 × jobs file letti: impronta, buffer e documento JSON).
+// attesa dell'accettazione in ordine (al più 2 × jobs file letti: impronta, buffer e documento JSON; in tutto al più
+// 8 × jobs voci in attesa, i duplicati certi senza contenuto).
 export const DOC_TIMEOUT_MS = 10 * 60 * 1000;
 export const WORKER_HEAP_MB = 2048;
 
@@ -385,29 +387,38 @@ export const WORKER_HEAP_MB = 2048;
 // parsed/, onFile, onParsed e quindi i codici DOC restano identici. Un worker che cade, esaurisce la memoria
 // (workerHeapMb) o va oltre docTimeoutMs su un file: quel file è residuo deferred con worker_error, il worker è
 // sostituito e gli altri proseguono. _fault: solo per i test (guasti simulati nel worker).
-export async function harvestAsync(input, { jobs = 2, docTimeoutMs = DOC_TIMEOUT_MS, workerHeapMb = WORKER_HEAP_MB, _fault = null, ...opts } = {}) {
+export async function harvestAsync(input, { jobs = 2, docTimeoutMs = DOC_TIMEOUT_MS, workerHeapMb = WORKER_HEAP_MB, _fault = null, _probe = null, ...opts } = {}) {
   const h = harvestState(input, opts);
   const pool = createPool({ url: new URL("./harvest-worker.mjs", import.meta.url), size: jobs, heapMb: workerHeapMb, timeoutMs: docTimeoutMs,
     workerData: { redaction: h.cfg, secrets: h.cfg ? secretEnv(process.env) : {}, limits: h.limits, fault: _fault } });
   const pending = [];
   const firstHash = new Set();
   const window = Math.max(2, jobs * 2);
-  let inflight = 0, walked = false;
-  const walker = walkFiles(input, (dir, e) => pending.push({ kind: "dir", dir, e }));
+  let inflight = 0, walked = false, held = 0;
+  // _probe (solo per i test): voci in attesa e byte di file letti trattenuti, al massimo
+  const track = (item) => {
+    pending.push(item);
+    held += item.bytes ?? 0;
+    if (_probe) { _probe.maxPending = Math.max(_probe.maxPending ?? 0, pending.length); _probe.maxHeldBytes = Math.max(_probe.maxHeldBytes ?? 0, held); }
+  };
+  const walker = walkFiles(input, (dir, e) => track({ kind: "dir", dir, e }));
+  // tetto delle voci in attesa: duplicati certi, residui e cartelle illeggibili non vanno ai worker e non contano nella
+  // finestra; senza tetto una cartella di molti duplicati sarebbe letta tutta in anticipo
+  const pendingCap = window * 4;
   const fill = () => {
-    while (!walked && inflight < window) {
+    while (!walked && inflight < window && pending.length < pendingCap) {
       const n = walker.next();
       if (n.done) { walked = true; break; }
       const p = h.prepare(n.value);
-      if (p.done) { pending.push({ kind: "skip", p }); continue; }
+      if (p.done) { track({ kind: "skip", p }); continue; }
       const sure = p.buf.length > 0 && !SIDECAR_RE.test(p.rel) && firstHash.has(p.entry.sha256);
       if (!SIDECAR_RE.test(p.rel)) firstHash.add(p.entry.sha256);
-      const item = { kind: "file", p };
-      if (!sure) {
-        inflight++;
-        item.out = pool.run({ file: p.file, rel: p.rel, id: p.id, buf: p.buf }).then((res) => ({ res }), (err) => ({ err }));
-      }
-      pending.push(item);
+      // duplicato certo: per l'accettazione bastano impronta e dimensione (entry), il contenuto non si trattiene
+      if (sure) { p.buf = null; track({ kind: "file", p }); continue; }
+      inflight++;
+      const item = { kind: "file", p, bytes: p.buf.length };
+      item.out = pool.run({ file: p.file, rel: p.rel, id: p.id, buf: p.buf }).then((res) => ({ res }), (err) => ({ err }));
+      track(item);
     }
   };
   try {
@@ -416,6 +427,7 @@ export async function harvestAsync(input, { jobs = 2, docTimeoutMs = DOC_TIMEOUT
       const item = pending[0];
       const out = item.out ? await item.out : null;
       pending.shift();
+      held -= item.bytes ?? 0;
       if (item.out) inflight--;
       if (item.kind === "dir") h.dirError(item.dir, item.e);
       else if (item.kind === "skip") h.skip(item.p.done, item.p.t0);

@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { makeCfb, u16 } from "../helpers/cfb-write.mjs";
 import { makeZip } from "../helpers/zip-write.mjs";
 import { ingestFolder, ingestFolderAsync } from "../../scripts/ingest/ingest.mjs";
+import { harvest, harvestAsync } from "../../scripts/ingest/harvest.mjs";
 
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
 // un valore che solo la variabile d'ambiente rende segreto (nessun motivo riconoscibile da un'espressione regolare)
@@ -90,6 +91,31 @@ function findDb(ws) {
   return null;
 }
 const strip = (r) => JSON.parse(JSON.stringify(r).replace(TS, "<ora>").replace(/"ms":\d+/g, '"ms":0'));
+
+test("molti duplicati grandi: buffer dei duplicati certi non trattenuti, voci in attesa sotto il tetto (finestra × 4), uscite identiche alla lettura in serie", async () => {
+  const src = tmp("p4-par-dup-");
+  const para = (i) => `Paragrafo ${i}: il fornitore va qualificato prima dell'ordine e la classe merceologica è obbligatoria.\n\n`;
+  const big = Buffer.from(Array.from({ length: 2600 }, (_, i) => para(i)).join(""));   // ~260 KB
+  writeFileSync(join(src, "base.txt"), big);
+  for (let i = 0; i < 60; i++) {
+    writeFileSync(join(src, `dup-${String(i).padStart(2, "0")}.txt`), big);
+    if (i % 10 === 0) writeFileSync(join(src, `dup-${String(i).padStart(2, "0")}-unico.txt`), `Nota ${i}\n\nTesto diverso numero ${i}.\n`);
+  }
+  const opts = { customer: "ACME", scope: "XSC" };
+  const ws1 = tmp("p4-par-dup-ws1-"), ws2 = tmp("p4-par-dup-ws2-");
+  const a = harvest(src, { ...opts, root: ws1 });
+  const probe = {};
+  const jobs = 2, window = jobs * 2;
+  const b = await harvestAsync(src, { ...opts, root: ws2, jobs, _probe: probe });
+  assert.equal(a.manifest.filter((m) => m.residue?.class === "duplicate").length, 60);
+  assert.deepEqual(strip(b.manifest), strip(a.manifest));
+  assert.deepEqual(b.stats, a.stats);
+  const s1 = snapshot(ws1), s2 = snapshot(ws2);
+  assert.deepEqual(s2, s1);
+  assert.ok(probe.maxPending <= window * 4, `voci in attesa ${probe.maxPending} oltre ${window * 4}`);
+  // trattenuti solo i file affidati ai worker (al più la finestra), mai i 60 duplicati
+  assert.ok(probe.maxHeldBytes <= window * big.length, `byte trattenuti ${probe.maxHeldBytes} oltre ${window * big.length}`);
+});
 
 test("--jobs N: stesse uscite di --jobs 1 byte per byte (file del workspace, tabelle del DB, riepilogo), stessi codici DOC e stesso ordine", async () => {
   const src = corpus();
