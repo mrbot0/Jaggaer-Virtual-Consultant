@@ -101,6 +101,12 @@ test("guard-domain-boundary: letture di analysis/ solo per i ruoli analitici o s
     assert.ok(silent(call("guard-domain-boundary", ws, "Read", { file_path: pat }, { agent_type: t })), t);
   }
   assert.ok(silent(call("guard-domain-boundary", ws, "Read", { file_path: brfCat }, { agent_type: "scope-expert" })));
+  // 10/12/2026 (coordinamento con perf-3: SEQ a 5 cifre, (?:\d{4}|[1-9]\d{4})): anche il BRF numero 10001 del proprio scope;
+  // 5 cifre con lo zero davanti o 6 cifre non sono codici
+  assert.ok(silent(call("guard-domain-boundary", ws, "Read", { file_path: join(ws, "customers/ACME/analysis/briefings/C.ACME.CAT.BRF.10001.yaml") }, { agent_type: "scope-expert" })));
+  for (const bad of ["C.ACME.CAT.BRF.01234.yaml", "C.ACME.CAT.BRF.100001.yaml"]) {
+    assert.ok(denied(call("guard-domain-boundary", ws, "Read", { file_path: join(ws, "customers/ACME/analysis/briefings", bad) }, { agent_type: "scope-expert" })), bad);
+  }
   assert.ok(denied(call("guard-domain-boundary", ws, "Read", { file_path: brfAdm }, { agent_type: "scope-expert" })));
   assert.ok(denied(call("guard-domain-boundary", ws, "Read", { file_path: pat }, { agent_type: "scope-expert" })));
   assert.ok(denied(call("guard-domain-boundary", ws, "Grep", { pattern: "x", path: join(ws, "customers/ACME/analysis") }, { agent_type: "scope-expert" })));

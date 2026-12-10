@@ -46,7 +46,7 @@ function denyA(st, input, reason, extra = {}) {
       payload: { decision: "deny", tool: String(input.tool_name ?? ""), reason, input_summary: summarizeInput(input.tool_name, input.tool_input), agent_type: baseAgentType(input.agent_type), agent_id: String(input.agent_id) } });
   } catch { /* l'audit non cambia la decisione */ }
   let hint = "";
-  try { if (repeated) hint = denyHint(reason, n); } catch { hint = ""; }
+  try { if (repeated) hint = denyHint(reason, n, { subagent: input.agent_id != null && input.agent_id !== "" }); } catch { hint = ""; }
   return deny(`[${G}] ${reason}${hint}`);
 }
 

@@ -10,6 +10,7 @@
 // timeout di Claude Code, che lascerebbe passare la chiamata senza guard).
 import { readFileSync } from "node:fs";
 import { deny } from "./io.mjs";
+import { appendAudit } from "./audit.mjs";
 
 const TABLE = JSON.parse(readFileSync(new URL("./dispatch-table.json", import.meta.url), "utf8")).PreToolUse;
 export const MODULE = Object.freeze({
@@ -34,7 +35,38 @@ export function guardsFor(tool) {
   return [...names.filter((n) => !LAST.includes(n)), ...LAST.filter((n) => names.includes(n))];
 }
 
+// 10/12/2026 (punto 2 del piano velocità e stabilità): correggere invece di negare (hooks/lib/corrections.mjs). Con una
+// correzione i guard si valutano UNA volta, sull'input corretto (i token monouso non si consumano due volte): deny ⇒ vince il
+// deny, senza updatedInput; altrimenti updatedInput (l'input intero, o quello di un guard, già calcolato sull'input corretto)
+// più la nota per l'agente, mai con "allow" (il permesso dell'utente resta). Un guasto nel calcolo della correzione ⇒ si
+// valuta l'input originale come prima.
 async function run(input) {
+  let fix = null;
+  try {
+    const c = await import("./corrections.mjs");
+    if (c.mayCorrect(input)) fix = await c.correctionFor(input);
+  } catch { fix = null; }
+  if (!fix) return runGuards(input);
+  return withCorrection(await runGuards(fix.input), fix);
+}
+
+function withCorrection(out, fix) {
+  const hso = { ...(out?.hookSpecificOutput ?? {}), hookEventName: "PreToolUse" };
+  if (hso.permissionDecision === "deny") return out;
+  if (hso.permissionDecision === "allow") delete hso.permissionDecision;
+  if (!hso.updatedInput) hso.updatedInput = fix.input.tool_input;
+  hso.additionalContext = [hso.additionalContext, fix.note].filter(Boolean).join("\n");
+  try {
+    const { ctx } = fix;
+    appendAudit(ctx.ws, {
+      session: ctx.sid, customer: ctx.customer, scope: ctx.session?.scope ?? null, kind: "decision", actor: "hook:pre-dispatch",
+      payload: { decision: "correct", tool: ctx.tool, field: fix.field, from: fix.from, to: fix.to, agent_type: ctx.agentType, agent_id: ctx.agentId },
+    });
+  } catch { /* l'audit non cambia la decisione */ }
+  return { ...(out ?? {}), hookSpecificOutput: hso };
+}
+
+async function runGuards(input) {
   let ask = null;
   let first = null;
   for (const n of guardsFor(String(input?.tool_name ?? ""))) {

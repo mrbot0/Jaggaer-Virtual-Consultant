@@ -22,17 +22,16 @@ import { simpleNodeCall } from "../exact-argv.mjs";
 import { allows } from "../policy.mjs";
 import { skeleton } from "../paths.mjs";
 import { openInvocations } from "../state-summary.mjs";
-import { parsePromptHeader } from "../../../scripts/admin/agent-prompt.mjs";
 import { guarded, denyAudited, sameFile, SHELL_TOOLS, readOnlyShell, shellSegments } from "./common.mjs";
 const INTERP_WORD = /^(?:.*[\\/])?(node|nodejs|deno|bun|tsx|ts-node|npx|python3?|py|perl|ruby|php|sh|bash|zsh|dash|ksh|fish|pwsh|powershell|cmd)(\.exe)?$/i;
 import { checkRemaining, enforceClass, estimateTask } from "../../../scripts/decide/budget.mjs";
 import { withFileLock } from "../fsx.mjs";
 import { planFilePath } from "../../../scripts/admin/approvals.mjs";
-import YAML from "yaml";
+import { YAML } from "../lazy-yaml.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { redact } from "../redact.mjs";
-import { dispatchRefusal, tierRefusal, tierOf, tierInfo, taskKeyOf } from "./orchestration.mjs";
+import { dispatchRefusal, tierRefusal, tierOf, tierInfo, taskKeyOf, preloadOrchestration } from "./orchestration.mjs";
 import { readJsonl } from "../state-summary.mjs";
 
 // Il file del piano attivo (relativo alla cartella del cliente) → oggetto | null.
@@ -182,7 +181,18 @@ function checkShell(ctx) {
   return ctx.agentId ? checkSubAgentShell(ctx, cmd, refs) : checkMainShell(ctx, refs);
 }
 
-export const decide = guarded(G, (ctx) => {
+// 10/12/2026 (punto 1, costo degli hook): scripts/admin/agent-prompt.mjs (header del dispatch) e i contratti di handoff
+// importano `yaml`; si caricano solo per Agent/Task, prima della decisione sincrona, non a ogni Bash.
+let parsePromptHeader = null;
+export async function decide(input, env = process.env) {
+  if (AGENT_TOOLS.has(String(input?.tool_name ?? ""))) {
+    parsePromptHeader ??= (await import("../../../scripts/admin/agent-prompt.mjs")).parsePromptHeader;
+    await preloadOrchestration();
+  }
+  return decideNow(input, env);
+}
+
+const decideNow = guarded(G, (ctx) => {
   if (SHELL_TOOLS.has(ctx.tool)) return checkShell(ctx);
   if (!AGENT_TOOLS.has(ctx.tool)) return null;
   const { session, ti } = ctx;
@@ -202,7 +212,7 @@ export const decide = guarded(G, (ctx) => {
   if (missing.length) return denyAudited(ctx, G, `header agent-prompt incompleto: mancano ${missing.join(", ")}`);
   if (String(h.customer) !== session.customer) return denyAudited(ctx, G, `il prompt è per il cliente ${h.customer} ma la sessione è sul cliente ${session.customer}`);
   // 28/10/2026: in esplorazione un dispatch può lavorare su uno scope diverso da quello di sessione (l'esplorazione li attraversa)
-  if (String(h.scope) !== session.scope && !allows(session, "dispatch_altro_scope")) return denyAudited(ctx, G, `scope del prompt ${h.scope} ≠ scope di sessione ${session.scope ?? "—"}: esegui use scope ${h.scope} prima del dispatch (i guard leggono session.json)`);
+  if (String(h.scope) !== session.scope && !allows(session, "dispatch_altro_scope")) return denyAudited(ctx, G, `scope del prompt ${h.scope} ≠ scope di sessione ${session.scope ?? "—"}: esegui /jaggaer-virtual-consultant:use scope ${h.scope} prima del dispatch (i guard leggono session.json)`);
   // WP10d (D2, D8): regole di orchestrazione applicate dal codice — sub-agente che invoca Agent, controllo
   // dell'utente (pausa/stop), vigilanza cognitiva per scope, handoff via agent-manager con contratto HND
   const orch = dispatchRefusal(ctx, h);

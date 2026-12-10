@@ -299,8 +299,15 @@ test("ciclo 3 (4): strumenti dell'app desktop innocui (turno, capitoli, viste) a
 test("bug 5: il diniego di un file di output del browser fuori dalle cartelle di lavoro indica la cartella assoluta da usare", () => {
   const S = explore("preprod");
   patchSession(S.ws, (s) => { s.browser = { current_url: `${PRE}/x`, tab: "1" }; });
-  const r = pre(S, DT + "take_snapshot", { pageId: 1, filePath: join(tmpdir(), "snap.txt") });
-  assert.equal(decisionOf(r), "deny");
   const want = join(S.ws, "customers", "ACME", ".sessions", "sess-1", "snapshots");
-  assert.ok(reasonOf(r).includes(want), reasonOf(r));
+  // 10/12/2026 (punto 2 del piano velocità e stabilità): take_snapshot e take_screenshot di DevTools non si negano più, il
+  // pre-dispatch riscrive il percorso nella cartella della sessione (test/hooks/correzioni-dinieghi.test.mjs)
+  const r = pre(S, DT + "take_snapshot", { pageId: 1, filePath: join(tmpdir(), "snap.txt") });
+  assert.notEqual(decisionOf(r), "deny", reasonOf(r));
+  assert.equal(r.json?.hookSpecificOutput?.updatedInput?.filePath, join(want, "snap.txt"));
+  // gli altri file di output restano negati, con la cartella assoluta e la chiamata corretta esatta
+  const h = pre(S, DT + "take_heapsnapshot", { pageId: 1, filePath: join(tmpdir(), "heap.heapsnapshot") });
+  assert.equal(decisionOf(h), "deny");
+  assert.ok(reasonOf(h).includes(want), reasonOf(h));
+  assert.ok(reasonOf(h).includes(`ripeti la chiamata così: ${DT}take_heapsnapshot ${JSON.stringify({ pageId: 1, filePath: join(want, "heap.heapsnapshot") })}`), reasonOf(h));
 });

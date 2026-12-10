@@ -38,7 +38,8 @@ function isOwnBrf(p, session) {
   const s = segs(p);
   const inBriefings = (s[0] === "product" && s[1] === "analysis" && s[2] === "briefings" && s.length === 4)
     || (s[0] === "customers" && s[1] === session.customer.toLowerCase() && s[2] === "analysis" && s[3] === "briefings" && s.length === 5);
-  const re = new RegExp(`^[scl]\\.[a-z0-9]{3,4}\\.${session.scope.toLowerCase()}\\.brf\\.\\d{4}(\\.v\\d+)?\\.(ya?ml|md)$`);
+  // SEQ a 4 o 5 cifre (10/12/2026, come i codici di perf-3: (?:\d{4}|[1-9]\d{4}))
+  const re = new RegExp(`^[scl]\\.[a-z0-9]{3,4}\\.${session.scope.toLowerCase()}\\.brf\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?\\.(ya?ml|md)$`);
   return inBriefings && re.test(s[s.length - 1]);
 }
 

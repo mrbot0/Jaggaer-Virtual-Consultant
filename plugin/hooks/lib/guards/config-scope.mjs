@@ -160,9 +160,10 @@ function noPlan(ctx, no) {
     const found = reg.ok ? exploreRecord(reg.records, s.mode_approval, s.env.id) : null;
     const rec = found && (found.env_type ?? "sandbox") === s.env.type ? found : null;
     const phrase = s.env.type === "preprod" ? "ESPLORA PREPROD" : EXPLORE_PHRASE;
-    if (!rec) return no(`modalità esplorazione non aperta dall'utente: serve la sua frase \`${phrase}\`, poi /use mode esplorazione (registro ${reg.ok ? "senza il record" : `corrotto: ${reg.reason}`})`);
+    // 10/12/2026 (punto 3 del piano velocità e stabilità): frase e comando esatti; la frase la scrive solo l'utente in chat
+    if (!rec) return no(`modalità esplorazione non aperta dall'utente: serve la sua frase \`${phrase}\` scritta in chat, poi /jaggaer-virtual-consultant:use mode esplorazione (registro ${reg.ok ? "senza il record" : `corrotto: ${reg.reason}`}); chiedila all'utente, non scriverla tu`);
     const conf = confirmInTranscript(ctx.input.transcript_path, [rec]);
-    if (!conf.ok) return no(`modalità esplorazione non confermata dal transcript dell'utente (${conf.reason})`);
+    if (!conf.ok) return no(`modalità esplorazione non confermata dal transcript dell'utente (${conf.reason}): serve di nuovo la sua frase \`${phrase}\` scritta in chat, poi /jaggaer-virtual-consultant:use mode esplorazione`);
     // esplorazione libera: con o senza COMPLETA le stesse regole (salvataggi e invii con valori di prova sì;
     // cancellazioni, upload, script, strumenti non classificati no)
     const refusal = fullExploreRefusal(ctx);
@@ -173,7 +174,7 @@ function noPlan(ctx, no) {
     } catch { /* l'audit non cambia la decisione */ }
     return null;
   }
-  return no(`nessun piano attivo: ogni azione con effetto sul browser richiede un piano attivo (step-check)${s.mode === "esplorazione" ? "; la modalità esplorazione vale solo in sandbox e pre-produzione" : "; per esplorare in sandbox o pre-produzione: la frase dell'utente ESPLORA SANDBOX|PREPROD, poi /use mode esplorazione"}`);
+  return no(`nessun piano attivo: ogni azione con effetto sul browser richiede un piano attivo — node "${String(ctx.plugin).replace(/\\/g, "/")}/scripts/decide/step-check.mjs" --plan <piano> --step 1 --run <RUN> --session ${ctx.sid} --json${s.mode === "esplorazione" ? "; la modalità esplorazione vale solo in sandbox e pre-produzione" : "; per esplorare in sandbox o pre-produzione: la frase dell'utente ESPLORA SANDBOX|PREPROD scritta in chat, poi /jaggaer-virtual-consultant:use mode esplorazione"}`);
 }
 
 // spec 2026-10-06 §3.8: si carica solo il file compilato del run attivo, con l'impronta dichiarata nel passo UPLOAD.

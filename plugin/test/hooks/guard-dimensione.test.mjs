@@ -228,14 +228,19 @@ test("3: nessun limite in byte — mappa e storia grandi restano usabili; tolti 
 
 // 4 ----------------------------------------------------------------------------------------------------------------------
 test("4: observe-append ha 60 s in hooks.json e non abbandona uno stdin lento (oltre 3 s)", { timeout: 60000 }, async () => {
+  // 10/12/2026 (punto 1): observe-append lo esegue post-dispatch, registrato in hooks.json con 60 s; la tabella del
+  // dispatcher conserva i 60 s della parte
   const hooks = JSON.parse(readFileSync(join(ROOT, "hooks/hooks.json"), "utf8"));
-  const oa = Object.values(hooks.hooks).flat().flatMap((g0) => g0.hooks).filter((h) => h.command.includes("/observe-append.mjs"));
+  const pd = hooks.hooks.PostToolUse.flatMap((g0) => g0.hooks).filter((h) => h.command.includes("/post-dispatch.mjs"));
+  assert.ok(pd.length === 1 && pd[0].timeout === 60, JSON.stringify(pd));
+  const table = JSON.parse(readFileSync(join(ROOT, "hooks/lib/post-dispatch-table.json"), "utf8"));
+  const oa = table.PostToolUse.flatMap((g0) => g0.hooks).filter((h) => h.command.includes("/observe-append.mjs"));
   assert.ok(oa.length >= 1 && oa.every((h) => h.timeout === 60), JSON.stringify(oa));
   const { ws, url } = explore("preprod", "ESPLORA PREPROD");
   const i = input(ws, DT + "take_snapshot", {}, inline(`uid=1_0 RootWebArea "Analytics Launchpad" url="${url}"\n  uid=1_1 link "Report 1"\n`));
-  runHook("browser-origin", i, E(ws));
+  // il punto d'ingresso registrato: post-dispatch (browser-origin e observe-append nello stesso processo)
   const res = await new Promise((resolve) => {
-    const p = spawn(process.execPath, [hookScript("observe-append")], { env: cleanEnv(E(ws)) });
+    const p = spawn(process.execPath, [hookScript("post-dispatch")], { env: cleanEnv(E(ws)) });
     let out = "";
     p.stdout.on("data", (c) => { out += c; });
     p.on("close", (code) => resolve({ code, out }));

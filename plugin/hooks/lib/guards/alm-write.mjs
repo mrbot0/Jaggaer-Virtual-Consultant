@@ -57,7 +57,7 @@ export async function decide(input, env = process.env) {
   if (c.category === "read") return null;
   if (c.category === "delete") return no(`${at}: l'ALM non si cancella mai (delete/remove/archive): la compensazione è chiudere o annullare, e solo su issue create dal plugin (§46.5)`);
   if (c.category === "unknown") return no(`${at}: operazione ALM non classificata (né lettura, né creazione, né aggiornamento riconosciuti): negata per default`);
-  if (!ctx.customer) return no(`${at}: nessun cliente attivo: le scritture sull'ALM richiedono una sessione con cliente (use customer <ID>)`);
+  if (!ctx.customer) return no(`${at}: nessun cliente attivo: le scritture sull'ALM richiedono una sessione con cliente (/jaggaer-virtual-consultant:use customer <ID>)`);
   // WP09c giro 1 (C1 b): config/xray.yaml (host, deroga ADR-21, mappa dei tipi) com'era a use customer
   const pin = xrayPinRefusal(ctx.ws, ctx.customer, ctx.session);
   if (pin) return no(`${at}: ${pin}`);
