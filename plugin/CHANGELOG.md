@@ -6,6 +6,10 @@ Le versioni seguono `x.y.z`. Claude Code tiene i plugin in cache per versione
 aggiunge qui la sua voce. `doctor` (controllo `plugin-version`) e il contesto di avvio della sessione avvisano quando il
 marketplace installato ha una versione più nuova di quella in uso.
 
+## 3.3.0 — 2026-12-10
+
+- branch `fix/ingestione-digestione`: da completare con le modifiche del rilascio.
+
 ## 3.2.0 — 2026-11-19
 
 Cinque cicli di ricerca e bug fixing sui dati reali (ENEL, AVVA), uniti nel ramo `fix/cinque-cicli`.
