@@ -1,5 +1,6 @@
 ```yaml
 task_id: {task_id}
+session: {session}
 customer: {customer}
 scope: {scope}
 mode: {mode}

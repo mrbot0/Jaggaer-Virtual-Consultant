@@ -15,7 +15,7 @@
 // CLI: node scripts/kb/digest-plan.mjs plan --db <file> --type CFG --subject <codice> [--label <etichetta>] [--doc <DOC>] [--top 5] [--out <file>] [--json]
 //      node scripts/kb/digest-plan.mjs record-answers --db <file> --answers-file <file.yaml|json> [--out <file>] [--json]
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import YAML from "yaml";
 import { openDb } from "./db.mjs";
 import { units as searchUnits, ftsQuery, linkSubjectUnits } from "./units.mjs";
@@ -53,9 +53,31 @@ function candidateCodes(db, { subject, label }) {
 
 export const retrievalQuery = (q) => [...(q.keywords?.en ?? []), ...(q.keywords?.it ?? []), q.question].join(" ");
 
+// 10/12/2026 (ciclo 1, digestione reale ENEL): il comando dell'agente (`plan --subject <codice> --doc <DOC>`, senza
+// --label) per il codice appena dato da next-code dava «label: null, candidates: 0» e domande su unità qualsiasi del
+// documento: il soggetto nuovo non ha ancora unità collegate. L'etichetta si legge dalla bozza che il digester ha scritto
+// in <cliente>/_inbox/<scope>/digested/<codice>.yaml (accanto a knowledge.db): FLD `label` (qualsiasi lingua), GLS
+// `term`, altrimenti `title`. Bozza assente o illeggibile: come prima (nessuna etichetta).
+export function draftLabel(db, subject) {
+  const p = parseCode(subject);
+  if (!p) return null;
+  let file;
+  try { file = db.prepare("PRAGMA database_list").all().find((r) => r.name === "main")?.file; } catch { return null; }
+  if (!file) return null;
+  const draft = join(dirname(file), "_inbox", p.scope, "digested", `${subject}.yaml`);
+  if (!existsSync(draft)) return null;
+  try {
+    const d = YAML.parse(readFileSync(draft, "utf8")) ?? {};
+    const l = d.label && typeof d.label === "object" ? d.label.it ?? Object.values(d.label).find((v) => typeof v === "string") : d.label;
+    const out = [l, d.term, d.title].find((v) => typeof v === "string" && v.trim());
+    return out ? out.trim() : null;
+  } catch { return null; }
+}
+
 export function planSubject(db, { subject, type, label = null, doc = null, top = 5 }) {
   if (!subject) throw new DigestInputError("serve il soggetto (codice o etichetta)");
   const bank = loadBank(type);
+  if (!label && parseCode(subject)) label = draftLabel(db, subject);
   const within = candidateCodes(db, { subject, label: label ?? (parseCode(subject) ? null : subject) });
   const questions = bank.questions.map((q) => {
     // giro 1 (M7): la ricerca usa le parole chiave it+en della domanda (il corpus è in gran parte in inglese)

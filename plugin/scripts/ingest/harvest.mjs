@@ -34,13 +34,14 @@ import { parseConfigExport } from "./parse-config-export.mjs";
 import { parseScreenshot, imageInfo } from "./parse-screenshots.mjs";
 import { parseTranscript, looksLikeTranscript } from "./parse-transcript.mjs";
 import { parseEmail, looksLikeEmail } from "./parse-email.mjs";
+import { parseMsg } from "./parse-msg.mjs";
 import { parseText, parseCsv, parseHtml, decodeText } from "./parse-text.mjs";
 import { makeUnitRedactor, ingestionProfile, knownCustomers, redactDoc, redactPath } from "./redact.mjs";
 
 export class UsageError extends Error { constructor(m) { super(m); this.name = "UsageError"; } }
 
 export const PARSERS = { docx: parseDocx, xlsx: parseXlsx, pptx: parsePptx, pdf: parsePdf, xls: parseXls, xsd: parseXsd, spec: parseSpec,
-  "config-export": parseConfigExport, image: parseScreenshot, transcript: parseTranscript, email: parseEmail, text: parseText, csv: parseCsv, html: parseHtml };
+  "config-export": parseConfigExport, image: parseScreenshot, transcript: parseTranscript, email: parseEmail, msg: parseMsg, text: parseText, csv: parseCsv, html: parseHtml };
 
 const SYSTEM_FILES = /^(thumbs\.db|desktop\.ini|\.ds_store|ehthumbs\.db|~\$.*|\._.*)$/i;
 const ARCHIVES = new Set([".zip", ".7z", ".rar", ".tar", ".gz", ".tgz"]);
@@ -66,7 +67,10 @@ export function detectFormat(path, head) {
   if (ext === ".pdf" || head.subarray(0, 5).toString("latin1") === "%PDF-") return { parser: "pdf", format: "pdf" };
   if (isCfb(head)) {
     if (ext === ".xls" || ext === ".xlt") return { parser: "xls", format: "xls" };
-    return { residue: { class: "deferred", reason: "Compound File (Office 97-2003) diverso da una cartella Excel: salvarlo in formato Office Open XML" } };
+    // 10/12/2026 (ciclo 1): le e-mail Outlook .msg sono Compound File (prima: residuo «diverso da una cartella Excel:
+    // salvarlo in formato Office Open XML», consiglio impossibile per un .msg); per gli altri il motivo nomina l'estensione
+    if (ext === ".msg") return { parser: "msg", format: "msg" };
+    return { residue: { class: "deferred", reason: `Compound File OLE2 (${ext || "senza estensione"}) di un formato Office 97-2003 non supportato: salvarlo in formato Office Open XML (.docx, .xlsx, .pptx) o in PDF` } };
   }
   if (IMAGES.has(ext) || imageInfo(head)) return { parser: "image", format: "image" };
   if (ext === ".xsd") return { parser: "xsd", format: "xsd" };
@@ -104,6 +108,9 @@ export function parseFile(path, { id, relPath, buffer = null }) {
   const buf = buffer ?? readFileSync(path);
   const det = detectFormat(path, buf.subarray(0, 65536));
   if (det.sidecar) return { sidecar: true };
+  // 10/12/2026 (ciclo 1): un .docx di 0 byte («Nuovo Documento di Microsoft Word.docx») finiva in «formato non
+  // riconosciuto (.docx)», un .txt vuoto in «file di testo vuoto»: il motivo dice cosa è successo, per ogni estensione
+  if (buf.length === 0 && det.residue?.class !== "irrelevant") return { residue: { class: "irrelevant", reason: "file vuoto (0 byte): niente da ingerire" }, format: null };
   if (det.residue) return { residue: det.residue, format: null };
   // giro 1 (M9): data del file come ripiego dichiarato per la data di un export (meta.date_source = "mtime")
   let mtime = null;
@@ -173,7 +180,7 @@ export function harvest(input, { root, scope = "XSC", customer = null, write = t
     }
     const hash = `sha256:${createHash("sha256").update(buf).digest("hex")}`;
     const entry = { path: rel, doc_id: id, sha256: hash, size: buf.length };
-    if (seen.has(hash) && !/\.(ocr\.txt|layout\.json)$/i.test(file)) {
+    if (buf.length && seen.has(hash) && !/\.(ocr\.txt|layout\.json)$/i.test(file)) {   // due file vuoti non sono «lo stesso contenuto»
       Object.assign(entry, { status: "residue", format: null, parser: null, duplicate_of: seen.get(hash), residue: residueEntry({ class: "duplicate", reason: `stesso contenuto di ${seen.get(hash)}`, file: rel }) });
     } else {
       const r = parseFile(file, { id, relPath: rel, buffer: buf });

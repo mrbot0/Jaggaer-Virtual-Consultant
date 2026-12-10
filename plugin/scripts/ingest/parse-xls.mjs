@@ -3,7 +3,7 @@
 // `deferred` con motivo. Qui è fattibile per il caso comune: fogli di celle (SST, LABELSST, LABEL, NUMBER,
 // RK, MULRK, FORMULA con risultato in cache, STRING, BOOLERR) e celle unite (MERGEDCELLS).
 //
-//   readCfb(buffer) → { streams: Map<nome, Buffer> }       Compound File Binary (FAT, mini FAT, DIFAT)
+//   readCfb(buffer) → { streams: Map<nome, Buffer>, paths: Map<percorso/nome, Buffer> }   Compound File Binary (FAT, mini FAT, DIFAT)
 //   parseXls(buffer, { id, title?, source? }) → parsed-doc (una sezione per foglio, come parse-xlsx)
 // Non supportati (→ ParseError residuo `deferred` con il motivo): file cifrati (FILEPASS), BIFF5/BIFF7
 // (Excel 95), grafici e fogli macro (saltati con avviso).
@@ -54,13 +54,14 @@ export function readCfb(buf, limits = LIMITS) {
   };
   const readChain = (start) => Buffer.concat(chain(start, fat).map(sector));
   const dir = readChain(dirStart);
-  const entries = [];
+  const bySid = [];   // indice = SID della voce di directory (i figli e i fratelli si riferiscono per SID)
   for (let off = 0; off + 128 <= dir.length; off += 128) {
     const nlen = dir.readUInt16LE(off + 64);
     const type = dir[off + 66];
-    if (!type) continue;
-    entries.push({ name: dir.subarray(off, off + Math.max(0, nlen - 2)).toString("utf16le"), type, start: dir.readUInt32LE(off + 116), size: dir.readUInt32LE(off + 120) });
+    bySid.push(type ? { name: dir.subarray(off, off + Math.max(0, nlen - 2)).toString("utf16le"), type, start: dir.readUInt32LE(off + 116), size: dir.readUInt32LE(off + 120),
+      left: dir.readUInt32LE(off + 68), right: dir.readUInt32LE(off + 72), child: dir.readUInt32LE(off + 76) } : null);
   }
+  const entries = bySid.filter(Boolean);
   const root = entries.find((e) => e.type === 5);
   const miniStream = root ? readChain(root.start) : Buffer.alloc(0);
   const miniFat = [];
@@ -70,9 +71,29 @@ export function readCfb(buf, limits = LIMITS) {
     let data;
     if (e.size < cutoff) data = Buffer.concat(chain(e.start, miniFat, mss).map((s) => miniStream.subarray(s * mss, (s + 1) * mss)));
     else data = readChain(e.start);
-    streams.set(e.name, data.subarray(0, e.size));
+    e.data = data.subarray(0, e.size);
+    streams.set(e.name, e.data);
   }
-  return { streams };
+  // 10/12/2026 (ciclo 1, e-mail .msg): `streams` è piatto per nome e in un .msg gli stessi nomi si ripetono in ogni
+  // allegato e destinatario (__properties_version1.0, __substg1.0_3707001F…). `paths`: percorso completo
+  // («__attach_version1.0_#00000000/__substg1.0_3707001F») dall'albero rosso-nero della directory, con guardia ai cicli.
+  const paths = new Map();
+  const visited = new Set();
+  const walk = (sid, prefix, depth) => {
+    const stack = [sid];
+    while (stack.length) {
+      const s = stack.pop();
+      if (s >= bySid.length || !bySid[s] || visited.has(s)) continue;   // NOSTREAM (0xFFFFFFFF) è oltre la lunghezza
+      visited.add(s);
+      const e = bySid[s];
+      stack.push(e.right, e.left);
+      const p = prefix ? `${prefix}/${e.name}` : e.name;
+      if (e.type === 2) paths.set(p, e.data);
+      else if (e.type === 1 && depth < 32) walk(e.child, p, depth + 1);
+    }
+  };
+  if (root) { visited.add(bySid.indexOf(root)); walk(root.child, "", 0); }
+  return { streams, paths };
 }
 
 function* records(buf, from = 0) {

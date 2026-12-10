@@ -13,7 +13,7 @@
 // Limiti: le formule valgono il valore in cache (<v>); le date restano numeri seriali di Excel.
 // CLI: node scripts/ingest/parse-xlsx.mjs --in <file.xlsx> [--id <id>] [--out <file.json>] [--json]
 import { openZip, ZipError } from "./lib/zip.mjs";
-import { parseXml, kids, kid, find, textOf, attr } from "./lib/xml.mjs";
+import { parseXml, kids, kid, find, textOf, attr, decodeEntities } from "./lib/xml.mjs";
 import { newDoc, newSection, finishDoc, oneLine, ParseError, sha256 } from "./lib/parsed.mjs";
 import { runParserCli } from "./lib/cli.mjs";
 import { officeMeta } from "./lib/office.mjs";
@@ -35,14 +35,46 @@ export function rangeRef(ref) {
   return s && e ? { r1: Math.min(s.r, e.r), c1: Math.min(s.c, e.c), r2: Math.max(s.r, e.r), c2: Math.max(s.c, e.c) } : null;
 }
 
+// 10/12/2026 (ciclo 1, prestazioni: due xlsx ENEL da 13,8 e 7 MB letti in 142 s, di cui 76 s nell'albero DOM di
+// sheetData e 23 s di garbage collection): le righe di sheetData e le shared strings si leggono con una scansione
+// lineare (RegExp, nessun nodo per cella); il resto del foglio (celle unite, convalide) con parseXml come prima.
+// Prefisso di namespace facoltativo (<x:row>, <x:c>) come per i nomi locali del DOM.
+const NS = "(?:[\\w.-]+:)?";
+const ROW_RE = new RegExp(`<${NS}row\\b([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/${NS}row>)`, "g");
+const CELL_RE = new RegExp(`<${NS}c\\b([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/${NS}c>)`, "g");
+const V_RE = new RegExp(`<${NS}v\\b[^>]*>([\\s\\S]*?)<\\/${NS}v>`);
+const IS_RE = new RegExp(`<${NS}is\\b[^>]*>([\\s\\S]*?)<\\/${NS}is>`);
+const SI_RE = new RegExp(`<${NS}si\\b[^>]*?(?:\\/>|>([\\s\\S]*?)<\\/${NS}si>)`, "g");
+const T_RE = new RegExp(`<${NS}t\\b[^>]*?(?:\\/>|>([\\s\\S]*?)<\\/${NS}t>)`, "g");
+const RPH_RE = new RegExp(`<${NS}rPh\\b[\\s\\S]*?<\\/${NS}rPh>`, "g");
+const SHEETDATA_RE = new RegExp(`<${NS}sheetData\\b[^>]*?(\\/?)>`);
+const SHEETDATA_END_RE = new RegExp(`<\\/${NS}sheetData>`);
+const ATTR_RE = /(?:^|\s)([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const stripTags = (s) => decodeEntities(s.replace(/<[^>]*>/g, ""));
+function attrsOf(s) {
+  const o = {};
+  ATTR_RE.lastIndex = 0;
+  let m;
+  while ((m = ATTR_RE.exec(s))) { const k = m[1].replace(/^[\w.-]+:/, ""); if (o[k] === undefined) o[k] = decodeEntities(m[2] ?? m[3]); }
+  return o;
+}
+
+// stringa condivisa: il testo dei <t> (diretto o dei run <r>), senza la fonetica <rPh>
 function sharedStrings(zip) {
   if (!zip.has("xl/sharedStrings.xml")) return [];
-  const root = parseXml(zip.text("xl/sharedStrings.xml"));
-  return kids(root, "si").map((si) => {
-    const t = kid(si, "t");
-    if (t) return textOf(t);
-    return kids(si, "r").map((r) => textOf(kid(r, "t"))).join("");
-  });
+  const text = zip.text("xl/sharedStrings.xml");
+  const out = [];
+  SI_RE.lastIndex = 0;
+  let m;
+  while ((m = SI_RE.exec(text))) {
+    const body = (m[1] ?? "").replace(RPH_RE, "");
+    let s = "";
+    T_RE.lastIndex = 0;
+    let t;
+    while ((t = T_RE.exec(body))) s += decodeEntities(t[1] ?? "");
+    out.push(s);
+  }
+  return out;
 }
 
 function sheetTargets(zip) {
@@ -67,24 +99,43 @@ export const LIMITS = Object.freeze({ maxCells: 5000000, maxColumns: 16384 });
 const cellsError = (n, max) => new ParseError(`foglio oltre ${max} celle (${n})`, { residue: "unsupported" });
 
 function readSheet(zip, path, strings, limits = LIMITS) {
-  const root = parseXml(zip.text(path));
+  let text = zip.text(path);
+  // sheetData si scandisce; il resto (mergeCells, dataValidations) va al DOM senza le righe
+  let data = "";
+  const sd = SHEETDATA_RE.exec(text);
+  if (sd && !sd[1]) {
+    const from = sd.index + sd[0].length;
+    const em = SHEETDATA_END_RE.exec(text.slice(from));
+    const to = em ? from + em.index : text.length;
+    data = text.slice(from, to);
+    text = text.slice(0, sd.index) + text.slice(em ? to + em[0].length : to);
+  }
+  const root = parseXml(text);
   const grid = [];
   let cells = 0;
-  for (const row of find(root, "row")) {
-    const r = Number(attr(row, "r") ?? grid.length + 1) - 1;
+  ROW_RE.lastIndex = 0;
+  let rm;
+  while ((rm = ROW_RE.exec(data))) {
+    const r = Number(attrsOf(rm[1]).r ?? grid.length + 1) - 1;
+    const content = rm[2];
+    if (!content) continue;
     let nextC = 0;
-    for (const c of kids(row, "c")) {
-      const ref = attr(c, "r");
-      const pos = ref ? cellRef(ref) : { r, c: nextC };
+    CELL_RE.lastIndex = 0;
+    let cm;
+    while ((cm = CELL_RE.exec(content))) {
+      const a = attrsOf(cm[1]);
+      const pos = (a.r ? cellRef(a.r) : null) ?? { r, c: nextC };
       nextC = pos.c + 1;
-      const t = attr(c, "t");
-      const v = kid(c, "v");
+      const inner = cm[2] ?? "";
+      const t = a.t;
+      const vm = inner ? V_RE.exec(inner) : null;
+      const v = vm ? decodeEntities(vm[1]) : null;
       let val = null;
-      if (t === "s") val = strings[Number(textOf(v))] ?? "";
-      else if (t === "inlineStr") val = textOf(kid(c, "is"));
-      else if (t === "b") val = textOf(v) === "1";
-      else if (t === "str" || t === "e") val = textOf(v);
-      else if (v) { const s = textOf(v); const n = Number(s); val = s !== "" && Number.isFinite(n) ? n : s; }
+      if (t === "s") val = v === null ? null : strings[Number(v)] ?? "";
+      else if (t === "inlineStr") { const im = IS_RE.exec(inner); val = im ? stripTags(im[1]) : null; }
+      else if (t === "b") val = v === null ? null : v === "1";
+      else if (t === "str" || t === "e") val = v;
+      else if (v !== null) { const n = Number(v); val = v !== "" && Number.isFinite(n) ? n : v; }
       if (val === null || val === "") continue;
       if (pos.c >= limits.maxColumns) continue;
       if (++cells > limits.maxCells) throw cellsError(cells, limits.maxCells);

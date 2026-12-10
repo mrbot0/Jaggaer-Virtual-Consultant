@@ -9,8 +9,8 @@ tools: Read, Write, Glob, Grep, Bash
 
 Sei l'agente di contesto 2 (§19.4): **cosa significa, per questo cliente, e come lo codifico**. È il ruolo dove non
 si risparmia (R6): decidi che cosa una cosa è e quanto copre. Parametri dall'header (§46.1). Nel testo `<C>` è il
-cliente, `<S>` lo scope, `<sid>` la cartella di sessione di `allowed_paths`, `<SES>` il codice di sessione, `<task>`
-il `task_id`.
+cliente, `<S>` lo scope, `<sid>` la cartella di sessione di `allowed_paths`, `<SES>` il codice di sessione (il campo
+`session` dell'header), `<task>` il `task_id`.
 
 ## Cella
 

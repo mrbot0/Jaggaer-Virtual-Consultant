@@ -73,6 +73,10 @@ export function detectKind(doc, { source = doc?.meta?.source ?? "" } = {}) {
   if (/development.?kit|web.?service|\bws\b|\bapi\b|integrat|interfac|tracciat|\bjint\b|\bj1p\b|push services|ftp service/.test(name)) return "spec-integrazione";
   if (hint === "dati-tabellari" || ["csv", "xls"].includes(doc?.format) || /import|template|sample|export data|master report|commodity|catalog_item|price file|users_/.test(name) && ["xlsx", "txt", "csv", "xls"].includes(doc?.format)) return "dati-import";
   if (doc?.format === "pptx" || /slides?|slide notes|course|corso|training|workbook|blueprint|class file|curriculum|game board|handout|capstone/.test(name)) return "training-deck";
+  // 10/12/2026 (ciclo 1): i requisiti di qualifica ENEL (Standard requirements_eng_FETR15, Requirements_SPPT22) erano
+  // «manuale-utente / d'uso»; requisiti, specifiche funzionali e design sono documenti di progetto («requisiti» sì,
+  // «requisition» no: è la richiesta d'acquisto dei manuali P2P)
+  if (/requirement|requisit[io](?![a-z])|specific(?:a|he) funzional|functional (?:spec|design)|technical design|analisi funzional|design document/.test(name)) return "doc-progetto";
   if (/checklist|project plan|piano di progetto|burndown|implementation|go.?live|transition form|documento di progetto|ppq|considerations|methodology/.test(name)) return "doc-progetto";
   if (/configurazione|configuration|config\b/.test(name) && /cliente|customer|acme/.test(name)) return "doc-configurazione-cliente";
   if (/admin|administration|amministrazione|setup|set up|configur|sysadmin|workflow|guidelines|settings/.test(name)) return "guida-admin";
