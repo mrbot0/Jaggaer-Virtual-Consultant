@@ -14,12 +14,20 @@ export const FORBIDDEN = /[()@{}$`;&|<>,\r\n\0]/;
 const BARE = /^[\w%+=:./\\-]+$/;
 const QUOTED = /^[\w%+=:./\\ -]*$/;
 const TOKEN = /\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))(?=\s|$)/y;
+// Ciclo 2 di bug fixing (10/12/2026, chiamate reali: `env-check.mjs --url "https://…/ssoRequest.do?ssoCode=…" --title "Login
+// Page (Source to Pay)"`): con `quotedText` (solo la via rapida degli script del plugin, guard-config-scope) dentro le
+// virgolette DOPPIE si ammettono anche ? & # ( ) ' , — letterali fra virgolette doppie in bash, PowerShell e cmd. Restano
+// esclusi $ e backtick (espansione), ! (storia di bash, espansione ritardata di cmd), i jolly * [ ], le virgolette
+// tipografiche (PowerShell le legge come virgolette) e un backslash in coda (in bash `\"` non chiude la stringa); fuori dalle
+// virgolette e nelle altre eccezioni a forma esatta (purge, riparazione del gate, comando di sessione) nulla cambia.
+const QUOTED_TEXT = /^[\w%+=:./\\ ?&#()',-]*$/;
+const CONTROL = /[\r\n\0]/;
 
 // → argv (array di stringhe) | null se il comando non è un'invocazione semplice.
-export function simpleArgv(command) {
+export function simpleArgv(command, { quotedText = false } = {}) {
   if (typeof command !== "string") return null;
   const s = command.trim().replace(/"\$\{CLAUDE_SESSION_ID\}"/g, SESSION_TOKEN);
-  if (!s || FORBIDDEN.test(s)) return null;
+  if (!s || CONTROL.test(s) || (!quotedText && FORBIDDEN.test(s))) return null;
   const out = [];
   TOKEN.lastIndex = 0;
   while (TOKEN.lastIndex < s.length) {
@@ -28,7 +36,8 @@ export function simpleArgv(command) {
     if (!m || TOKEN.lastIndex === start) return null;
     if (m[3] !== undefined) { if (!BARE.test(m[3])) return null; out.push(m[3]); } else {
       const body = m[1] ?? m[2];
-      if (!QUOTED.test(body)) return null;
+      const text = quotedText && m[1] !== undefined && QUOTED_TEXT.test(body) && !body.endsWith("\\");
+      if (!QUOTED.test(body) && !text) return null;
       out.push(body);
     }
     if (/^\s*$/.test(s.slice(TOKEN.lastIndex))) break;
@@ -37,8 +46,8 @@ export function simpleArgv(command) {
 }
 
 // `node <script> …` semplice → { script: percorso assoluto, args } | null
-export function simpleNodeCall(command, cwd) {
-  const argv = simpleArgv(command);
+export function simpleNodeCall(command, cwd, opts) {
+  const argv = simpleArgv(command, opts);
   if (!argv || !/^node(\.exe)?$/i.test(argv[0]) || !argv[1]) return null;
   return { script: resolve(cwd, argv[1]), scriptToken: argv[1], args: argv.slice(2) };
 }

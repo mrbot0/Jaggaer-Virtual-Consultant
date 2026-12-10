@@ -505,9 +505,10 @@ const TREE = PROTECTED.map(([a, why]) => [a === "**/session.json" ? "customers/*
 const WRITE_FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
 // `node <plugin>/scripts/…/*.mjs <argomenti>`: UNA invocazione semplice (tokenizzatore condiviso hooks/lib/exact-argv.mjs,
-// WP08 giro 1 C1 — PowerShell valuta ( … ), @( … ), , prima di avviare node), argomenti di forma semplice.
+// WP08 giro 1 C1 — PowerShell valuta ( … ), @( … ), , prima di avviare node), argomenti di forma semplice. Ciclo 2 di bug
+// fixing (10/12/2026): fra virgolette doppie anche la punteggiatura di URL e titoli (? & # ( ) ' ,), vedi exact-argv.mjs.
 function pluginScript(cmd, ctx) {
-  const call = simpleNodeCall(cmd, ctx.cwd);
+  const call = simpleNodeCall(cmd, ctx.cwd, { quotedText: true });
   if (!call || !/\.mjs$/i.test(call.scriptToken)) return false;
   const inside = bases(join(ctx.plugin, "scripts")).some((b) => { const a = resolveTarget(call.script, { cwd: ctx.cwd, ws: ctx.ws }).abs; return [...a].every((x) => x.startsWith(`${b}/`)); });
   if (!inside || call.args.some((a) => /^(-e|-p|--eval|--print|--import|-r|--require)$/.test(a))) return null;

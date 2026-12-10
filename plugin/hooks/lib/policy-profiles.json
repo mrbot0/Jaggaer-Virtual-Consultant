@@ -10,7 +10,7 @@
     "strumenti_non_classificati": "usare strumenti o parametri del browser non classificati",
     "click_liberi": "cliccare e compilare senza snapshot fresco, uid con nome o ref verificato",
     "browser_claude_fuori_sandbox": "azioni con effetto del browser di Claude (click, testo, script) anche fuori dalla sandbox; le cancellazioni e i caricamenti restano negati",
-    "celle_cliente": "leggere e scrivere la conoscenza di tutti gli scope del cliente attivo (non solo la cella)",
+    "celle_cliente": "leggere e scrivere la conoscenza di tutti gli scope del cliente attivo (non solo la cella) e leggere quella di prodotto di ogni scope",
     "dispatch_altro_scope": "invocare un sub-agente su uno scope diverso da quello di sessione",
     "limiti_dispatch_illimitati": "nessun tetto di chiamate o durata per dispatch (salvo LIMITI DISPATCH dell'utente)",
     "cattura_integrale": "salvare il testo di ogni pagina e la mappa del sito in customers/<C>/explore/",
