@@ -151,6 +151,18 @@ test("riga incompleta oltre il tetto (senza chiusura o enorme): residuo tracciat
   assert.equal(ok.sections[0].tables[0].headers.length, 16000);
 });
 
+test("shared strings a flusso con tetti (numero, caratteri, stringa incompleta): oltre ⇒ residuo tracciato", () => {
+  const sst = (n, extra = "") => `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${Array.from({ length: n }, (_, i) => `<si><t>stringa ${i}</t></si>`).join("")}${extra}</sst>`;
+  const sheet = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>`;
+  const book = (s) => xlsx(sheet, [{ name: "xl/sharedStrings.xml", data: s }]);
+  const residue = (re) => (e) => e instanceof ParseError && e.residue === "unsupported" && re.test(e.reason ?? e.message);
+  assert.throws(() => parseXlsx(book(sst(3000)), { id: "s", limits: { maxSharedStrings: 1000 } }), residue(/stringhe condivise/));
+  assert.throws(() => parseXlsx(book(sst(3000)), { id: "s", limits: { maxSharedStringChars: 5000 } }), residue(/stringhe condivise/));
+  assert.throws(() => parseXlsx(book(sst(10, `<si><t>${"x".repeat(400000)}`)), { id: "s", limits: { maxPendingBytes: 64 * 1024, streamChunkBytes: 8192 } }), residue(/stringa condivisa/));
+  // entro i tetti: identico
+  assert.equal(parseXlsx(book(sst(3000)), { id: "s" }).sections[0].tables[0].headers[0], "stringa 0");
+});
+
 test("lettura a flusso di una voce: stesse difese della lettura intera (rapporto, dimensione dichiarata falsa, dati corrotti) senza far cadere il processo", () => {
   const data = Buffer.from("<a>" + "x".repeat(300000) + "</a>");
   const z = openZip(makeZip([{ name: "a.xml", data }]));

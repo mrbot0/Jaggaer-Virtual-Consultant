@@ -93,9 +93,14 @@ function scanComplete(re, text, onMatch) {
 }
 
 // stringa condivisa: il testo dei <t> (diretto o dei run <r>), senza la fonetica <rPh>
+// revisione perf-4: a flusso non vale più il tetto che dava la dimensione della voce (64 MB): tetti al numero di stringhe
+// (maxSharedStrings), ai loro caratteri (maxSharedStringChars, come i 64 MB di prima) e alla stringa incompleta
+// (maxPendingBytes); oltre ⇒ ParseError, il file va al residuo con motivo (una voce enorme non esaurisce la memoria)
 function sharedStrings(zip, limits = LIMITS) {
   if (!zip.has("xl/sharedStrings.xml")) return [];
   const out = [];
+  let chars = 0;
+  const over = (what) => new ParseError(`stringhe condivise oltre ${what}: file non letto (dividerlo o esportarne la parte da ingerire)`, { residue: "unsupported" });
   const one = (m) => {
     const body = (m[1] ?? "").replace(RPH_RE, "");
     let s = "";
@@ -103,9 +108,15 @@ function sharedStrings(zip, limits = LIMITS) {
     let t;
     while ((t = T_RE.exec(body))) s += decodeEntities(t[1] ?? "");
     out.push(s);
+    chars += s.length;
+    if (out.length > limits.maxSharedStrings) throw over(`${limits.maxSharedStrings} voci`);
+    if (chars > limits.maxSharedStringChars) throw over(`${limits.maxSharedStringChars} caratteri`);
   };
   let rest = "";
-  for (const s of entryText(zip, "xl/sharedStrings.xml", limits.streamChunkBytes)) rest = scanComplete(SI_RE, rest + s, one);
+  for (const s of entryText(zip, "xl/sharedStrings.xml", limits.streamChunkBytes)) {
+    rest = scanComplete(SI_RE, rest + s, one);
+    if (rest.length > limits.maxPendingBytes) throw new ParseError(`stringa condivisa oltre ${sizeLabel(limits.maxPendingBytes)} senza chiusura (stringa enorme o XML troncato): file non letto`, { residue: "unsupported" });
+  }
   return out;
 }
 
@@ -135,7 +146,7 @@ function sheetTargets(zip) {
 // maxPendingBytes (revisione perf-4): un elemento incompleto in attesa della chiusura nella lettura a flusso (una riga di
 // sheetData, una stringa condivisa) non supera questa dimensione in caratteri; oltre, il file va al residuo.
 export const LIMITS = Object.freeze({ maxCells: 5000000, maxColumns: 16384, maxRows: 20000, headRows: 10000, maxFullEntryBytes: 64 * 1024 * 1024, streamChunkBytes: 1024 * 1024, maxPrePostBytes: 64 * 1024 * 1024,
-  maxPendingBytes: 16 * 1024 * 1024 });
+  maxPendingBytes: 16 * 1024 * 1024, maxSharedStrings: 2000000, maxSharedStringChars: 64 * 1024 * 1024 });
 const cellsError = (n, max) => new ParseError(`foglio oltre ${max} celle (${n})`, { residue: "unsupported" });
 const sizeLabel = (n) => (n >= 1048576 ? `${Math.round(n / 1048576)} MB` : `${Math.round(n / 1024)} KB`);
 
