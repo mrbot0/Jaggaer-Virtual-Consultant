@@ -74,6 +74,13 @@ function marketplaceSource(mk, env) {
   if (e.source === "github" && typeof e.repo === "string") return normRemote(`github.com/${e.repo}`);
   return typeof e.url === "string" ? normRemote(e.url) : null;
 }
+// Il file ".git" di un worktree e il suo commondir sono testo del checkout non verificato: seguirli verso un percorso UNC
+// (\\host\share) o di dispositivo (\\?\, \\.\) farebbe aprire una connessione di rete al SessionStart (su Windows con
+// l'hash NTLM dell'utente). Ammessi solo percorsi locali assoluti dentro una cartella .git, con commondir antenato del
+// gitdir (come "../.." di <repo>/.git/worktrees/<nome>).
+const isLocalAbs = (p) => (process.platform === "win32" ? /^[A-Za-z]:[\\/]/.test(p) : p.startsWith("/")) && !/^[\\/]{2}/.test(p);
+const inGitDir = (p) => /[\\/]\.git(?:[\\/]|$)/.test(p);
+const within = (child, parent) => { const r = relative(parent, child); return r === "" || (!!r && !r.startsWith("..") && !isAbsolute(r)); };
 // config git del repository (cartella .git o file "gitdir:" di un worktree, con commondir) → url dei remote
 function gitRemotes(repo) {
   const g = join(repo, ".git");
@@ -82,10 +89,15 @@ function gitRemotes(repo) {
   let cfg = join(g, "config");
   if (!st.isDirectory()) {
     const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(g, "utf8"));
-    if (!m) return [];
+    if (!m || /^[\\/]{2}/.test(m[1])) return [];
     const gitdir = resolve(repo, m[1]);
+    if (!isLocalAbs(gitdir) || !inGitDir(gitdir)) return [];
     let common = gitdir;
-    try { const c = readFileSync(join(gitdir, "commondir"), "utf8").trim(); if (c) common = resolve(gitdir, c); } catch { /* repository non worktree */ }
+    try {
+      const c = readFileSync(join(gitdir, "commondir"), "utf8").trim();
+      if (c) { if (/^[\\/]{2}/.test(c)) return []; common = resolve(gitdir, c); }
+    } catch { /* repository non worktree */ }
+    if (!isLocalAbs(common) || !within(gitdir, common)) return [];
     cfg = join(common, "config");
   }
   const out = [];

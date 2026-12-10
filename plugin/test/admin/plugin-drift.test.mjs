@@ -44,7 +44,7 @@ function checkout(version, { name = NAME, remote = "git@example.invalid:x.git", 
   if (remote) {
     const cfg = `[core]\n\tbare = false\n[remote "origin"]\n\turl = ${remote}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`;
     if (worktree) {
-      const common = realpathSync.native(mkdtempSync(join(tmpdir(), "jvc-drift-git-")));
+      const common = join(realpathSync.native(mkdtempSync(join(tmpdir(), "jvc-drift-git-"))), ".git");
       mkdirSync(join(common, "worktrees", "w"), { recursive: true });
       writeFileSync(join(common, "config"), cfg);
       writeFileSync(join(common, "worktrees", "w", "commondir"), "../..\n");
@@ -143,6 +143,19 @@ test("checkout non verificato (senza .git, remote diverso, percorso con $) ⇒ g
     assert.equal(r.json?.systemMessage, undefined);
     assert.doesNotMatch(r.json?.hookSpecificOutput?.additionalContext ?? "", /plugin-dir/);
   }
+  // file .git che punta a un percorso UNC o fuori da una cartella .git (o commondir che esce dal gitdir) ⇒ non seguito,
+  // nessuna lettura di rete al SessionStart: il checkout resta non verificato
+  const unc = checkout(MINOR_UP, { remote: null });
+  for (const target of ["\\\\attaccante.invalid\\condivisa\\.git\\worktrees\\w", "//attaccante.invalid/condivisa/.git", join(unc.repo, "altrove")]) {
+    writeFileSync(join(unc.repo, ".git"), `gitdir: ${target}\n`);
+    const d = pluginDrift(ROOT, { ws: unc.ws, env: { CLAUDE_CONFIG_DIR: cfg }, now: NOW });
+    assert.equal(d.prominent, false, target);
+    assert.match(d.detail, /nessun remote git/, target);
+  }
+  const esce = checkout(MINOR_UP, { worktree: true });
+  const gd = readFileSync(join(esce.repo, ".git"), "utf8").replace(/^gitdir:\s*/, "").trim();
+  writeFileSync(join(gd, "commondir"), "\\\\attaccante.invalid\\condivisa\n");
+  assert.match(pluginDrift(ROOT, { ws: esce.ws, env: { CLAUDE_CONFIG_DIR: cfg }, now: NOW }).detail, /nessun remote git/);
   // marketplace senza sorgente nota ⇒ non verificabile
   const noSrc = fakeClaude(VERSION);
   writeFileSync(join(noSrc, "plugins", "known_marketplaces.json"), JSON.stringify({ "jaggaer-vc": { installLocation: join(noSrc, "plugins", "marketplaces", "jaggaer-vc") } }));
