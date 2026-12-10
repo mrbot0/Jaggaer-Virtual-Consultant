@@ -41,7 +41,10 @@ export function inventory(ws, dir) {
 }
 
 // Item di product/ promossi da questo cliente (promoted_from C.<ID>.… / L.<ID>.…).
-export function promotedFrom(ws, id) {
+// 10/12/2026 (ciclo di bug fixing 4): unreadable (facoltativo) raccoglie i file che citano il cliente ma non si leggono
+// come YAML: potrebbero avere un promoted_from verso di lui (prima: saltati, e la purge si certificava «completata»
+// lasciando in product/ il legame con il cliente cancellato).
+export function promotedFrom(ws, id, unreadable = null) {
   const hits = [];
   const re = new RegExp(`^[CL]\\.${id}\\.`);
   const walk = (d) => {
@@ -53,7 +56,7 @@ export function promotedFrom(ws, id) {
         const text = readFileSync(p, "utf8");
         if (!text.includes(`.${id}.`)) continue;
         let o;
-        try { o = YAML.parse(text); } catch { continue; }
+        try { o = YAML.parse(text); } catch (err) { unreadable?.push({ file: p, error: String(err?.message ?? err).split("\n")[0].slice(0, 200) }); continue; }
         if (typeof o?.promoted_from === "string" && re.test(o.promoted_from)) hits.push({ file: p, item: o.id ?? null, promoted_from: o.promoted_from });
       }
     }
@@ -95,13 +98,18 @@ export async function purge({ ws, id, execute = false, a1 = null, a2 = null, sid
   const realCustomers = realpathSync.native(join(ws, "customers"));
   if (!realpathSync.native(dir).startsWith(realCustomers + sep)) throw new PurgeRefusal(`customers/${id} risolve fuori da customers/`);
   const files = inventory(ws, dir);
-  const promoted = promotedFrom(ws, id);
-  const summary = { customer: id, files: files.length, bytes: files.reduce((a, f) => a + f.bytes, 0), product_items: promoted.map((p) => p.item) };
+  const unreadable = [];
+  const promoted = promotedFrom(ws, id, unreadable);
+  const summary = { customer: id, files: files.length, bytes: files.reduce((a, f) => a + f.bytes, 0), product_items: promoted.map((p) => p.item),
+    ...(unreadable.length ? { product_unreadable: unreadable.map((u) => rel(ws, u.file)) } : {}) };
   if (!execute) {
     let approvals;
     try { verifyApprovals(ws, id, { sid, a1, a2, now: now.getTime() }); approvals = { ok: true }; } catch (err) { approvals = { ok: false, reason: err.message }; }
     return { dry_run: true, ...summary, approvals };
   }
+  // un file di product/ illeggibile che cita il cliente: la purge non sarebbe completa ⇒ rifiuto PRIMA di consumare le
+  // approvazioni (restano valide per quando il file è corretto)
+  if (unreadable.length) throw new PurgeRefusal(`file di product/ illeggibili che citano ${id} (${unreadable.map((u) => `${rel(ws, u.file)}: ${u.error}`).join("; ")}): un loro promoted_from resterebbe legato al cliente — correggere i file e rilanciare`);
   const { file, grants } = verifyApprovals(ws, id, { sid, a1, a2, now: now.getTime() });
   mkdirSync(join(ws, "product"), { recursive: true });
   // lock su product/ e sul cliente: nessuna digestione o promozione in corso durante la purge
@@ -165,8 +173,11 @@ in product/) e verifica delle approvazioni, nessuna scrittura. Con --execute: du
 \`APPROVO PURGE <ID> DA <Nome Cognome>\` da due persone diverse (registrate da approval-capture; token = hash del
 record o un suo prefisso di ≥ 12 cifre), consumate; certificato in <workspace>/.jvc/purge-certificates/; rimozione di
 customers/<ID>/; promoted_from in product/ sostituito da un token; puntatori di sessione del cliente azzerati.
+Un file di product/ che cita <ID> ma non si legge è in product_unreadable (prova a secco) e ferma --execute (exit 3)
+prima di consumare le approvazioni.
 
-Exit code: 0 ok · 1 argomenti non validi o cliente inesistente · 2 errore di sistema · 3 approvazioni mancanti o non valide.`;
+Exit code: 0 ok · 1 argomenti non validi o cliente inesistente · 2 errore di sistema · 3 approvazioni mancanti o non
+valide, o file di product/ illeggibili che citano il cliente.`;
 
 export async function run(argv, env = process.env) {
   const { opts, positional } = parseArgs(argv, { flags: ["execute"] });

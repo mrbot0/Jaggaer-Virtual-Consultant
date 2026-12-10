@@ -21,13 +21,17 @@ export function readRunCompensations(runDir) {
 }
 
 // Aggiunge le voci nuove (per plan+step) al file del run: la scrittura su disco precede quella nella sessione.
+// 10/12/2026 (ciclo di bug fixing 4): un file esistente ma illeggibile non si riscrive (prima: «si riparte» con la sola
+// voce nuova e le compensazioni pendenti del run erano perse); l'errore sale al chiamante, il passo non si attiva.
 export function writeCompensations(runDir, entries) {
   if (!entries.length) return;
   mkdirSync(runDir, { recursive: true });
   const f = join(runDir, "compensations.yaml");
   withFileLock(`${f}.lock`, () => {
-    let list = [];
-    try { list = readRunCompensations(runDir); } catch { /* illeggibile: si riparte */ }
+    let list;
+    try { list = readRunCompensations(runDir); } catch (err) {
+      throw new Error(`compensations.yaml illeggibile (${f}): ${String(err?.message ?? err).split("\n")[0]} — nessuna sovrascrittura: le compensazioni pendenti del run sono lì, correggere il file e riprovare`);
+    }
     for (const e of entries) if (!list.some((x) => sameKey(x, e))) list.push(e);
     writeFileAtomic(f, YAML.stringify({ compensations: list }));
   });

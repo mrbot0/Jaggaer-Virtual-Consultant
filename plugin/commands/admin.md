@@ -24,7 +24,8 @@ Mostra l'elenco. Per applicare, l'utente scrive `APPROVO RETENTION <C>` (vale 60
     node "${CLAUDE_PLUGIN_ROOT}/scripts/admin/retention.mjs" <C> --apply --approval <token> --session "${CLAUDE_SESSION_ID}" --json
 
 Riporta il certificato (`.jvc/retention-certificates/`) e i percorsi rimossi. Exit 3 = approvazione mancante, scaduta,
-già usata o non confermata: si ripete la frase.
+già usata o non confermata: si ripete la frase. Exit 2 con `partial: true` = alcuni percorsi non si sono rimossi
+(`failed`, con il motivo): restano deprecati, il certificato è «parziale»; riportali e riprova con una nuova approvazione.
 
 ## `customer purge <ID>` — l'unica cancellazione del plugin (2 approvazioni con frase, certificato)
 

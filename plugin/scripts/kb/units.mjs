@@ -6,7 +6,7 @@
 //
 //   writeUnits(unitsDir, units) → { dir, files }             un file YAML per unità, cartella <DOCID>
 //   upsertUnits(db, units, { root?, unitsDir? }) → n           indice diretto (pipeline), hash invariato ⇒ nessuna scrittura
-//   indexUnits(db, unitsDir, { root }) → { scanned, upserted, unchanged }   (reindex)
+//   indexUnits(db, unitsDir, { root, onError(file, code, motivo) }) → { scanned, upserted, unchanged }   (reindex)
 //   linkSubjectUnits(db, subject, unitCodes)                   unità sorgente di un soggetto (prossimità per --near)
 //   ftsQuery(text) → espressione FTS5 (parole ≥ 3 lettere, senza parole vuote, prefisso per le parole lunghe, OR)
 //   units(db, { doc?, near?, query?, top = 5, type?, within? })   within: insieme di codici ammessi → [{ code, doc, type, section, section_path, page, text, score, near }]
@@ -81,7 +81,7 @@ export function upsertUnits(db, list, { root = null, unitsDir = null } = {}) {
 // modifiche (ENEL: 17578 unità, 335 MB; sul disco dell'utente decine di minuti, oltre il timeout di Bash degli agenti).
 // Un file non più recente della sua riga (mtime ≤ updated_at, stesso codice) è invariato e non si rilegge; un file più
 // recente si rilegge e, se il contenuto è lo stesso, la riga prende l'ora della verifica (la volta dopo si salta).
-export function indexUnits(db, unitsDir, { root = null } = {}) {
+export function indexUnits(db, unitsDir, { root = null, onError = null } = {}) {
   const stats = { units_scanned: 0, units_upserted: 0, units_unchanged: 0 };
   if (!unitsDir || !existsSync(unitsDir)) return stats;
   const s = stmts(db);
@@ -102,9 +102,12 @@ export function indexUnits(db, unitsDir, { root = null } = {}) {
       let mtime = Infinity;
       try { mtime = statSync(file).mtimeMs; } catch { /* letto sotto */ }
       if (known && mtime <= known) { stats.units_unchanged++; continue; }
+      // 10/12/2026 (ciclo di bug fixing 4): un'unità illeggibile o incompleta va a onError (reindex: stats.errors) invece di
+      // sparire in silenzio; doc e type mancanti (NOT NULL) si scartano qui, prima annullavano il lotto e tutto il reindex
       let u;
-      try { u = YAML.parse(readFileSync(file, "utf8")); } catch { continue; }
-      if (!u?.id || !u?.hash || !u?.text) continue;
+      try { u = YAML.parse(readFileSync(file, "utf8")); } catch (err) { onError?.(file, f.replace(/\.ya?ml$/, ""), `unità illeggibile: ${String(err?.message ?? err).split("\n")[0]}`); continue; }
+      const missing = ["id", "hash", "text", "doc", "type"].filter((k) => !u?.[k]);
+      if (missing.length) { onError?.(file, u?.id ?? f.replace(/\.ya?ml$/, ""), `unità incompleta: manca ${missing.join(", ")}`); continue; }
       const prev = s.get.get(u.id);
       if (prev?.hash === u.hash && prev?.doc === u.doc) { stats.units_unchanged++; touched.push(u.id); continue; }
       pending.push({ u, path: root ? relative(root, file) : file });

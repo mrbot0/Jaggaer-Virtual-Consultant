@@ -45,7 +45,11 @@ export function customerNames(ws, customer) {
     const p = join(dir, f);
     if (!existsSync(p)) continue;
     let d;
-    try { d = YAML.parse(readFileSync(p, "utf8")); } catch { continue; }
+    // 10/12/2026 (ciclo di bug fixing 4): un profilo illeggibile ferma la pseudonimizzazione di QUEL cliente (prima:
+    // saltato, e i nomi di società, persone e fornitori uscivano in chiaro in product/)
+    try { d = YAML.parse(readFileSync(p, "utf8")); } catch (err) {
+      throw new PseudonymError(`profilo del cliente illeggibile (customers/${customer}/profile/${f}): ${String(err?.message ?? err).split("\n")[0].slice(0, 160)} — senza i suoi nomi la pseudonimizzazione non è garantita: correggere il file`);
+    }
     for (const k of ["name", "legal_name", "short_name"]) if (typeof d?.[k] === "string") names.customerNames.push(d[k]);
     for (const c of d?.companies ?? []) if (typeof c?.name === "string") names.customerNames.push(c.name);
     for (const p2 of [...(d?.people ?? []), ...(d?.contacts ?? [])]) if (typeof (p2?.name ?? p2) === "string") names.people.push(p2?.name ?? p2);
@@ -94,15 +98,24 @@ const OPEN_CTR = ["aperto", "aperta", "open", "irrisolta"];
 export function openContradictions(db, ws, customer, code) {
   const base = code.replace(/\.v\d+$/, "");
   const out = [];
+  // 10/12/2026 (ciclo di bug fixing 4): solo «tabella assente» vale come nessuna riga; ogni altro errore del DB (bloccato,
+  // corrotto) sale (prima: inghiottito, e un item contraddetto si promuoveva). Una CTR illeggibile che cita l'item conta
+  // come aperta (prima: saltata da loadItems).
   try {
     for (const r of db.prepare("select code, a_code, b_code, status, resolution from contradictions").all()) {
       const open = OPEN_CTR.includes(String(r.status ?? "").toLowerCase()) || (r.status == null && r.resolution == null);
       if (open && [r.a_code, r.b_code].some((x) => x === code || x === base)) out.push(r.code);
     }
-  } catch { /* DB senza la tabella: nessuna riga */ }
-  for (const it of loadItems(ws, { customer, types: ["CTR"] })) {
+  } catch (err) { if (!/no such table/i.test(String(err?.message ?? err))) throw err; }
+  const unreadable = [];
+  for (const it of loadItems(ws, { customer, types: ["CTR"], errors: unreadable })) {
     if (["deprecato"].includes(it.facets?.F12) || /risolt|chius/i.test(String(it.status ?? it.resolution?.status ?? ""))) continue;
     if (JSON.stringify({ ...it, id: null }).includes(base)) out.push(it.id);
+  }
+  for (const e of unreadable) {
+    let raw = null;
+    try { raw = readFileSync(e.file, "utf8"); } catch { raw = null; }
+    if (raw == null || raw.replace(e.code, "").includes(base)) out.push(e.code);
   }
   return [...new Set(out)];
 }

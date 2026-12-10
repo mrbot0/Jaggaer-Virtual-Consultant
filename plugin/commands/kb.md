@@ -99,7 +99,8 @@ cliente non validi), exit 2 = errore di sistema, exit 3 = cliente diverso da que
     node "${CLAUDE_PLUGIN_ROOT}/scripts/kb/reindex.mjs" --root product --db product/knowledge.db --json
 
 `reindex` ricostruisce l'indice del cliente attivo (lo scope non restringe: l'indice è del cliente); `--all` anche il
-prodotto e ogni cliente in `customers/` (una chiamata per cartella). `migrate` (§49.4, "Knowledge version
+prodotto e ogni cliente in `customers/` (una chiamata per cartella). Exit 2 con `partial: true` = indice aggiornato ma
+alcuni item o unità non indicizzati (`errors`: file, codice, motivo): riportali all'utente. `migrate` (§49.4, "Knowledge version
 incompatibile" in §58):
 
     node "${CLAUDE_PLUGIN_ROOT}/scripts/kb/kb.mjs" migrate --db customers/<C>/knowledge.db --root customers/<C> --json

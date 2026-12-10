@@ -23,7 +23,8 @@ esatto per l'utente e continui con il resto. Non fai lavoro di dominio e non toc
    - `db:<C>` o `version` rossi: punto 2.
 2. **Conoscenza**: `node "${CLAUDE_PLUGIN_ROOT}/scripts/kb/migrate.mjs" --db customers/<C>/knowledge.db --json`
    (migrazioni e `knowledge_version`), poi `node "${CLAUDE_PLUGIN_ROOT}/scripts/kb/reindex.mjs" --root customers/<C>
-   --db customers/<C>/knowledge.db --json` se l'indice manca o è indietro. Controlla codici e schemi con
+   --db customers/<C>/knowledge.db --json` se l'indice manca o è indietro (exit 2 con `partial: true` = indice fatto
+   ma alcuni file non indicizzati, elencati in `errors`: riportali). Controlla codici e schemi con
    `scripts/kb/validate-codes.mjs customers/<C>/kb --json` e `scripts/kb/validate-schema.mjs <file…> --json`; riporta
    gli item invalidi, non cancellarli. Ambienti: `scripts/kb/validate-env.mjs --customer <C> --json`.
 3. **Integrità del plugin**: `node "${CLAUDE_PLUGIN_ROOT}/scripts/admin/integrity.mjs" verify --json`. Se è rossa non

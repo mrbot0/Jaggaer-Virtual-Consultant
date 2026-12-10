@@ -15,7 +15,7 @@
 //        [expected=…] [observed=…] [classification=…] [doc=… section=…] [precedent=<KEY> precedent_status=fixed
 //        fixed_in=<R>] [evidence=EV-04,EV-06] [id=F-003]) [--publish] [--customer C] [--workspace <dir>] [--json]
 // Exit: 0 costruito (e aperto o in coda) · 1 argomenti · 2 errore di sistema · 3 rifiuto (classe, dominio, ALM).
-import { readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, resolve as resolvePath, extname } from "node:path";
 import YAML from "yaml";
 import { parseArgs } from "../lib/args.mjs";
@@ -153,15 +153,22 @@ Exit code: 0 ok · 1 argomenti · 2 errore di sistema · 3 rifiuto (classe, domi
 
 // Pubblicazione precedente dello stesso finding (file del Defect nel dossier): la chiave aperta, oppure la voce della
 // coda offline ancora pendente (o già inviata: allora la sua chiave). null ⇒ si pubblica ora.
+// 10/12/2026 (ciclo di bug fixing 4): un file esistente ma illeggibile, o una coda illeggibile, non valgono come «mai
+// pubblicato» (prima: null ⇒ secondo Defect nell'ALM e file sovrascritto, perdendo la chiave): XrayError(2), nulla scritto.
 export function priorPublication(file, queue) {
+  if (!existsSync(file)) return null;
   let prev = null;
-  try { prev = JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
+  try { prev = JSON.parse(readFileSync(file, "utf8")); } catch (err) {
+    throw new XrayError(2, `file del Defect illeggibile (${file}): ${String(err?.message ?? err).split("\n")[0].slice(0, 160)} — potrebbe contenere la chiave di un Defect già aperto: nessuna ripubblicazione né sovrascrittura, correggere o spostare il file`);
+  }
   const p = prev?.published;
   if (!p || typeof p !== "object") return null;
   if (typeof p.key === "string" && ISSUE_KEY.test(p.key)) return { key: p.key, existing: true };
   if (p.queued && typeof p.id === "string") {
     let entry = null;
-    try { entry = queue?.list().find((e) => e.id === p.id) ?? null; } catch { entry = null; }
+    try { entry = queue?.list().find((e) => e.id === p.id) ?? null; } catch (err) {
+      throw new XrayError(2, `coda offline illeggibile: ${String(err?.message ?? err).split("\n")[0].slice(0, 160)} — la voce ${p.id} potrebbe essere ancora pendente: nessuna ripubblicazione (rischio di un Defect doppio)`);
+    }
     if (entry?.status === "sent" && typeof entry.key === "string") return { key: entry.key, existing: true, via: p.id };
     if (entry && entry.status !== "failed") return { queued: true, id: p.id, existing: true };
   }
