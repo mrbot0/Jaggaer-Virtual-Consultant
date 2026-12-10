@@ -6,6 +6,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deflateRawSync } from "node:zlib";
+import { spawnSync } from "node:child_process";
+import { writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ParseError } from "../../scripts/ingest/lib/parsed.mjs";
 import { parseXlsx, LIMITS as XLSX_LIMITS } from "../../scripts/ingest/parse-xlsx.mjs";
 import { openZip, ZipError, LIMITS } from "../../scripts/ingest/lib/zip.mjs";
 import { segmentUnits } from "../../scripts/ingest/segment.mjs";
@@ -99,6 +104,41 @@ test("foglio entro il vecchio limite della voce (64 MB) con più righe del tetto
   assert.equal(t.rows.length, n);
   assert.equal(t.sample, undefined);
   assert.equal(t.rows_total, undefined);
+});
+
+// Correzioni di revisione (perf-4): (1) enforce() non terminava se il campione non rientrava nei tetti nemmeno con la sola
+// riga t=0 (0 % stride è sempre 0); (2) la riga incompleta in attesa della chiusura cresceva senza tetto e si riscandiva
+// da capo a ogni pezzo; (3) le shared strings a flusso non avevano più il tetto che prima dava la dimensione della voce.
+const PARSER = new URL("../../scripts/ingest/parse-xlsx.mjs", import.meta.url).href;
+// in un processo a parte con un tempo massimo: un ciclo infinito fa fallire il test invece di bloccare la suite
+function parseIsolated(buf, limits, ms = 30000) {
+  const f = join(mkdtempSync(join(tmpdir(), "p4-xlsx-")), "f.xlsx");
+  writeFileSync(f, buf);
+  const code = `import { readFileSync } from "node:fs"; const { parseXlsx } = await import(${JSON.stringify(PARSER)});
+try { const d = parseXlsx(readFileSync(${JSON.stringify(f)}), { id: "w", limits: ${JSON.stringify(limits)} }); console.log(JSON.stringify({ ok: true, warnings: d.warnings, tables: d.sections.flatMap((s) => s.tables.map((t) => ({ rows: t.rows.length, sample: t.sample ?? null }))) })); }
+catch (e) { console.log(JSON.stringify({ ok: false, name: e.name, reason: e.reason ?? e.message, residue: e.residue ?? null })); }`;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { timeout: ms, encoding: "utf8" });
+  assert.equal(r.error?.code, undefined, `lettura non terminata entro ${ms} ms (ciclo infinito?)`);
+  return JSON.parse(r.stdout.trim().split("\n").at(-1));
+}
+const colName = (n) => { let s = ""; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+
+test("campione che non rientra nei tetti: la lettura termina sempre (testa troppo larga ⇒ residuo «oltre N celle»; tetto senza posto per il campione ⇒ solo le prime righe, dichiarato)", () => {
+  // 100 righe con due celle, in A e nella colonna 700: la sola testa (10 righe × 700 colonne) supera maxCells
+  const wide = [`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`];
+  for (let r = 1; r <= 100; r++) wide.push(`<row r="${r}"><c r="A${r}"><v>${r}</v></c><c r="${colName(699)}${r}"><v>${r * 2}</v></c></row>`);
+  wide.push("</sheetData></worksheet>");
+  const a = parseIsolated(xlsx(wide.join("")), { maxRows: 30, headRows: 10, maxCells: 5000, maxFullEntryBytes: 0 });
+  assert.equal(a.ok, false, JSON.stringify(a));
+  assert.equal(a.name, "ParseError");
+  assert.match(a.reason, /oltre 5000 celle/);
+  // maxRows = headRows: nessun posto per il campione ⇒ restano le prime righe, con avviso e copertura
+  const b = parseIsolated(xlsx(logSheet(100)), { maxRows: 10, headRows: 10, maxFullEntryBytes: 0 });
+  assert.equal(b.ok, true, JSON.stringify(b));
+  assert.equal(b.tables[0].rows, 9);
+  assert.equal(b.tables[0].sample.rows_total, 100);
+  assert.equal(b.tables[0].sample.stride, undefined);
+  assert.ok(b.warnings.some((w) => /solo le prime 9/.test(w)), JSON.stringify(b.warnings));
 });
 
 test("lettura a flusso di una voce: stesse difese della lettura intera (rapporto, dimensione dichiarata falsa, dati corrotti) senza far cadere il processo", () => {

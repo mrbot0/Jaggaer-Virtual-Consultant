@@ -160,15 +160,21 @@ function readSheet(zip, path, strings, limits = LIMITS) {
   const capRows = Math.max(0, maxRows - headRows);
   let contentRows = 0;
   const rowsIdx = [];
-  let sampling = false, headMax = -1, headCells = 0, width = 0, stride = 1, tailCells = 0;
+  let sampling = false, headMax = -1, headCells = 0, headWidth = 0, width = 0, stride = 1, tailCells = 0, closed = false;
   let tail = [];
   const overLimits = () => tail.length > capRows || headCells + tailCells > limits.maxCells || (headMax + 1 + tail.length) * width > limits.maxCells;
+  // revisione perf-4: la riga t = 0 sopravvive a ogni passo (0 % stride = 0), quindi il raddoppio si ferma quando il passo
+  // supera l'ultima riga del campione; se nemmeno quella rientra il campione si chiude (closed: restano le prime righe) e
+  // se non rientra neppure la sola testa (troppo larga o troppe celle) il foglio va al residuo, come per l'area usata
   const enforce = () => {
     while (tail.length && overLimits()) {
+      if (stride > tail[tail.length - 1].t) { tail = []; tailCells = 0; width = headWidth; closed = true; break; }
       stride *= 2;
       tail = tail.filter((x) => x.t % stride === 0);
       tailCells = tail.reduce((a, x) => a + x.n, 0);
+      width = tail.reduce((a, x) => Math.max(a, x.row.length), headWidth);
     }
+    if (!tail.length && overLimits()) throw cellsError(Math.max(headCells, (headMax + 1) * width), limits.maxCells);
   };
   const startSampling = () => {
     sampling = true;
@@ -180,7 +186,8 @@ function readSheet(zip, path, strings, limits = LIMITS) {
       if (row) { const n = row.filter((v) => v !== undefined).length; tail.push({ t: k - headRows, row, n }); tailCells += n; width = Math.max(width, row.length); delete grid[ri]; }
     }
     if (grid.length > headMax + 1) grid.length = headMax + 1;
-    for (const row of grid) if (row) { headCells += row.filter((v) => v !== undefined).length; width = Math.max(width, row.length); }
+    for (const row of grid) if (row) { headCells += row.filter((v) => v !== undefined).length; headWidth = Math.max(headWidth, row.length); }
+    width = Math.max(width, headWidth);
     rowsIdx.length = 0;
     enforce();
   };
@@ -188,7 +195,7 @@ function readSheet(zip, path, strings, limits = LIMITS) {
     if (sampling) {
       if (!content || !HAS_VALUE_RE.test(content)) return;
       const t = contentRows++ - headRows;
-      if (t % stride) return;
+      if (closed || t % stride) return;
       const row = [];
       let n = 0, nextC = 0;
       CELL_RE.lastIndex = 0;
@@ -279,7 +286,7 @@ function readSheet(zip, path, strings, limits = LIMITS) {
     const v = validations.find((x) => x.sqref === "" && x.formula === textOf(kid(dv, "formula1")).trim());
     if (v) v.sqref = textOf(kid(dv, "sqref")).trim();
   }
-  const sample = sampling ? { headMax, stride, contentRows, dropped: contentRows - Math.min(contentRows, headRows) - tail.length } : null;
+  const sample = sampling ? { headMax, stride: closed ? null : stride, contentRows, dropped: contentRows - Math.min(contentRows, headRows) - tail.length } : null;
   return { grid, merges, validations, sample };
 }
 
@@ -370,8 +377,14 @@ function parseXlsxInner(buffer, { id, title, source = null, limits: lim = {} } =
       const total = body.length + sm.dropped;
       const coverage = total ? Math.round((body.length / total) * 10000) / 10000 : 1;
       table.rows_total = total;
-      table.sample = { method: "prime righe + campione sistematico", head, stride: sm.stride, rows_kept: body.length, rows_total: total, coverage };
-      doc.warnings.push(`foglio ${s.name}: ${total} righe di dati, conservate ${body.length} (le prime ${head} e un campione di 1 riga ogni ${sm.stride} delle successive): copertura ${(coverage * 100).toFixed(1).replace(".", ",")}%`);
+      const pct = `${(coverage * 100).toFixed(1).replace(".", ",")}%`;
+      if (sm.stride === null) {   // campione chiuso: nessuna riga successiva rientra nei tetti
+        table.sample = { method: "solo le prime righe", head, rows_kept: body.length, rows_total: total, coverage };
+        doc.warnings.push(`foglio ${s.name}: ${total} righe di dati, conservate ${body.length} (solo le prime ${head}: il campione delle successive non rientra nei tetti di righe e celle): copertura ${pct}`);
+      } else {
+        table.sample = { method: "prime righe + campione sistematico", head, stride: sm.stride, rows_kept: body.length, rows_total: total, coverage };
+        doc.warnings.push(`foglio ${s.name}: ${total} righe di dati, conservate ${body.length} (le prime ${head} e un campione di 1 riga ogni ${sm.stride} delle successive): copertura ${pct}`);
+      }
     }
     sec.tables.push(table);
   });
