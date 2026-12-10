@@ -18,22 +18,28 @@ import { stateLine, pendingLine, surprisesLine } from "../lib/state-summary.mjs"
 import { checkSessionText } from "../lib/session-state.mjs";
 import { isMain } from "../../scripts/lib/is-main.mjs";
 import { contextBrief } from "../lib/agents-model.mjs";
-import { pluginVersionStatus } from "../lib/plugin-version.mjs";
 import { spawn as nodeSpawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { pluginDrift, driftHeader } from "../../scripts/admin/plugin-drift.mjs";
 
 const PLUGIN = "jaggaer-virtual-consultant";
 
 // 29/10/2026 (punto 1 del piano): la versione del plugin in uso nel contesto, con l'avviso quando doctor plugin-version
 // non sarebbe verde (marketplace con una versione più nuova ⇒ reinstallare; plugin.json e integrity.json discordi).
 // Solo letture di pochi JSON piccoli: nessun costo apprezzabile sul SessionStart.
-export function versionLine(env = process.env) {
+// 10/12/2026 (punto 10 del piano velocità/stabilità): con pluginDrift anche il checkout del plugin che contiene il
+// workspace e il marketplace fermo; una versione più nuova certa ⇒ avviso in evidenza (driftNotice: riga in testa al
+// contesto e systemMessage per l'utente) con i comandi esatti; qui resta la riga della versione.
+export function driftNotice(env = process.env, ws = null) {
   let v;
-  try { v = pluginVersionStatus(pluginRoot(env), env); } catch (err) { return `Versione del plugin in uso: non verificabile (${String(err?.message ?? err).slice(0, 120)}).`; }
+  try { v = pluginDrift(pluginRoot(env), { ws, env }); } catch (err) { return { line: `Versione del plugin in uso: non verificabile (${String(err?.message ?? err).slice(0, 120)}).`, header: null }; }
   const head = `Versione del plugin in uso: ${v.running ?? "sconosciuta"}`;
-  if (v.status === "green") return `${head}.`;
-  return `${head}. ${v.status === "red" ? "ATTENZIONE" : "Avviso"} (doctor plugin-version ${v.status === "red" ? "rosso" : "giallo"}): ${v.detail}${v.fix ? ` → ${v.fix}` : ""}.`;
+  if (v.status === "green") return { line: `${head}.`, header: null };
+  const header = driftHeader(v, PLUGIN);
+  if (header) return { line: `${head} (non aggiornata: vedi l'avviso in testa).`, header };
+  return { line: `${head}. ${v.status === "red" ? "ATTENZIONE" : "Avviso"} (doctor plugin-version ${v.status === "red" ? "rosso" : "giallo"}): ${v.detail}${v.fix ? ` → ${v.fix}` : ""}.`, header: null };
 }
+export const versionLine = (env = process.env, ws = null) => driftNotice(env, ws).line;
 
 // 10/12/2026 (punto 9 del piano velocità/stabilità): riscaldamento delle cache dell'Atlas dello scope attivo in un processo
 // staccato (scripts/kb/atlas-warm.mjs), mai atteso: il SessionStart (timeout 10 s) non paga la lettura dei SEL, la prima
@@ -126,7 +132,8 @@ export function handle(input, env = process.env, { spawn = nodeSpawn } = {}) {
   } catch (err) { notes.push(`Audit: eventi persi non ancora registrati (${err.message}).`); }
 
   const integrity = checkIntegrity(ws, sid, pointer.customer ? sessionFile(ws, pointer.customer, sid) : null, env);
-  const lines = [`[${PLUGIN}] sessione ${sid} (${input.source ?? "startup"})`, versionLine(env),
+  const drift = driftNotice(env, ws);
+  const lines = [`[${PLUGIN}] sessione ${sid} (${input.source ?? "startup"})`, drift.line,
     "Carica la skill agent-manager: sei il manager (sessione principale). Instradi con Agent verso sub-agenti foglia, non fai lavoro di dominio; lo stato è in session.json e lo cambiano solo /use e gli hook."];
   if (pointerError) {
     let known = [];
@@ -158,6 +165,11 @@ export function handle(input, env = process.env, { spawn = nodeSpawn } = {}) {
   if (input.source === "compact") {
     const f = compactSummaryFile(ws, pointer.customer, sid);
     if (existsSync(f)) lines.push("", "--- riassunto pre-compattazione (precompact-save) ---", readFileSync(f, "utf8").trim(), "Riparti dal blackboard: i sub-agenti hanno già scritto su disco.");
+  }
+  // punto 10: plugin non aggiornato ⇒ prima riga del contesto e systemMessage (visibile all'utente)
+  if (drift.header) {
+    lines.unshift(drift.header);
+    return { ...context("SessionStart", lines.join("\n")), systemMessage: drift.header };
   }
   return context("SessionStart", lines.join("\n"));
 }

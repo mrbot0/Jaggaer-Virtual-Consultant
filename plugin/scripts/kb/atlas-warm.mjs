@@ -52,11 +52,11 @@ function log(ws, rec) {
 }
 
 export function main(argv) {
-  const { opts: a } = parseArgs(argv);
-  const ws = a.workspace ? resolve(a.workspace) : null;
-  const where = { customer: a.customer ?? null, scope: a.scope ?? null };
+  const { opts } = parseArgs(argv);
+  const ws = opts.workspace ? resolve(opts.workspace) : null;
+  const where = { customer: opts.customer ?? null, scope: opts.scope ?? null };
   if (!ws) return 0;
-  try { log(ws, { ...where, ...atlasWarm({ ws, customer: a.customer, scope: a.scope }) }); } catch (err) {
+  try { log(ws, { ...where, ...atlasWarm({ ws, customer: opts.customer, scope: opts.scope }) }); } catch (err) {
     // «quando va in errore non si deve bloccare subito ma deve fare quello che può e tracciare l'errore»
     log(ws, { ...where, ok: false, error: String(err?.message ?? err).slice(0, 300) });
   }
