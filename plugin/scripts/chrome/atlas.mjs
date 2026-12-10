@@ -3,9 +3,10 @@
 // S → product/kb, C/L → customers/<cliente>/kb; kb/scopes/<SCOPE>/selectors/<codice>.yaml.
 // Il file dell'item è la verità del contenuto: la riga del DB (`kb get`) porta solo titolo e summary,
 // non ruolo ed etichetta, per questo la risoluzione legge il file.
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { normLabel } from "./snapshot-parse.mjs";
+import { readYamlDirCached } from "../lib/yaml-dir-cache.mjs";
 
 export const SEL_RE = /^([SCL])\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.SEL\.\d{4}(\.v\d+)?$/;
 
@@ -80,22 +81,19 @@ export function resolveSel(ws, code, customer) {
 }
 
 // Tutte le voci SEL dello scope (prodotto + cliente) → [entry]
+// Ciclo 2 di bug fixing (10/12/2026): le voci si conservano in cache (scripts/lib/yaml-dir-cache.mjs, convalida su mtime e
+// dimensione di ogni file): su AVVA ADM ogni lettura di pagina in observe-append rileggeva i 9860 SEL.
+const entryOf = (text, f) => {
+  const code = f.slice(0, -5);
+  if (!SEL_RE.test(code)) return null;
+  const doc = parseSelText(text);
+  return doc.id === code ? toEntry(code, doc) : null;
+};
 export function atlasIndex(ws, customer, scope) {
   if (!scope) return [];
   const out = [];
   const dirs = [join(ws, "product", "kb", "scopes", scope, "selectors"), ...(customer ? [join(ws, "customers", customer, "kb", "scopes", scope, "selectors")] : [])];
-  for (const d of dirs) {
-    let files = [];
-    try { files = readdirSync(d).filter((f) => f.endsWith(".yaml")); } catch { continue; }
-    for (const f of files) {
-      const code = f.slice(0, -5);
-      if (!SEL_RE.test(code)) continue;
-      let text;
-      try { text = readFileSync(join(d, f), "utf8"); } catch { continue; }
-      const doc = parseSelText(text);
-      if (doc.id === code) out.push(toEntry(code, doc));
-    }
-  }
+  for (const d of dirs) for (const { value } of readYamlDirCached(ws, d, "atlas-entry", entryOf)) if (value) out.push(value);
   return out;
 }
 

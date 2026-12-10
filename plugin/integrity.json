@@ -1,6 +1,6 @@
 {
   "version": "3.3.0",
-  "generated_at": "2026-12-10T14:27:47.241Z",
+  "generated_at": "2026-12-10T14:46:54.682Z",
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "f8abe83cb2d8b1801ff45a6c890f7f715d6a883b5be796f716fade623da530f4",
@@ -504,7 +504,7 @@
     "scripts/analytics/din-build.mjs": "3bf7de743b69b62d11fa8f7ca7efe1389edb116744a26df1e3e6f8f06541b97b",
     "scripts/analytics/query-guard.mjs": "db0b70f881f50baccf515a190518331ffda45e6a5abcfa021bf152df3589adbd",
     "scripts/chrome/annotate.mjs": "3a783176926e0076795b4d16c57dc9d7fac8d697853cd2780fdda9a750dd59d8",
-    "scripts/chrome/atlas.mjs": "01f6054e3cc61e8fafeed5f3359391a245c84d11a7e1d7055d5b2ea14ec6bbd6",
+    "scripts/chrome/atlas.mjs": "c5beedc8f5a43e03d3677c0dddd4f48f4103d25350fa2206ffd898dd9e49e0b7",
     "scripts/chrome/build-error-patterns.mjs": "fe034950f8a950d6789a11d30813399c14d55ff61de248d5cf705c3b16104301",
     "scripts/chrome/capture.mjs": "39695ed9f9e27aa055a6309fc02fff915a58dbc2b88da6ffb9573f17ca16acc0",
     "scripts/chrome/compile-plan.mjs": "238260b3e97cb6a10ea211544ce6f0c343b1e28eab8fe29ae7a9c2dfc05453f8",
@@ -589,7 +589,7 @@
     "scripts/ingest/residue.mjs": "36ca8bac9fbd29d39862a1b862ce54f6c37c495b14172d4e48052d6d8c77d615",
     "scripts/ingest/segment.mjs": "a7e185e6f2e33cde5f9f6915d8cc0d9d563c8da351d8234833d518353fc1b1d0",
     "scripts/kb/assign-seq.mjs": "14932da22117e567e22e2dcd06f671895a0b7c340aca26102ab972056959d56c",
-    "scripts/kb/atlas-build.mjs": "32581f9a7cbe3f158ae00528e03e8ebb894c9b1ec44bb90a505b5d946ba2a086",
+    "scripts/kb/atlas-build.mjs": "d315eb89e0e15f324c2af8baeaa753b444e00684b69113028c9c1e596fc90904",
     "scripts/kb/atlas-write.mjs": "248919fca24def5c4ba23b573868f1765eeec48c49775d07175661c83153428c",
     "scripts/kb/backcheck.mjs": "46986fda37a7a33b9ca7e3e54edb7b267a1150a19194b706fdccb7ea3787dfd6",
     "scripts/kb/belief-update.mjs": "23eb5db5021e86b1bea7d47fad43360884bbbedf97798b8defd6ddc9830f201d",
@@ -655,6 +655,7 @@
     "scripts/lib/schemas.mjs": "c17246e927f014b536fef1312b7c47d26ef3f3c4dbcf389036325264ff5ef1f0",
     "scripts/lib/templates.mjs": "58a4af3edb81bb46dfd06d93f7e3bc1054cef0164a63bb267c6ce90155ed5bd4",
     "scripts/lib/text-file.mjs": "fb8fcc0773cf42175f1ecd9f678ba35c8d27d547181fe50ae865347376b9074e",
+    "scripts/lib/yaml-dir-cache.mjs": "7e6d98dfd98f0f18a94389c2a9519adcb626f454ea09e3f95691d113732079fa",
     "scripts/lib/yaml-lite.mjs": "4f974c912d1967ef36e1e8c1c8e92ecd00b9bd189b8cf0a8721173a35ce94293",
     "scripts/report/build-report.mjs": "322b3f5921e816f155dcf82a39ddd47c0b37125ecef4d3ecc1d62acdb191e271",
     "scripts/report/outcome.mjs": "0098ce54b8af5449fc09fe289fe38db6a66c49e40e3d1c8e000e3b8999ed9024",
