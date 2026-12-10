@@ -53,6 +53,34 @@ export function writeAnalysisItem(ws, { level = "C", customer, scope, type }, bu
   } finally { db.close(); }
 }
 
+// 10/12/2026 (ciclo 3 di bug fixing): riscrive un item analitico ESISTENTE con lo stesso codice (il BRF è uno per scope e
+// livello: `learn brief` rieseguito lo aggiorna invece di crearne un altro). Stessi controlli della scrittura nuova
+// (schema, confine dei domini) prima di scrivere; hash aggiornato nell'indice (riga aggiunta se mancava).
+export function rewriteAnalysisItem(ws, { level = "C", customer, scope, type }, obj) {
+  const db = openDb(dbOf(ws, level, customer));
+  try {
+    return db.transaction(() => {
+      const code = obj.id;
+      if (!isValidCode(code)) throw new AnalysisError(1, `codice non valido: ${code}`);
+      const v = validateItem(obj);
+      if (!v.ok) throw new AnalysisError(1, `${code} non valido: ${v.errors.join("; ")}`);
+      const text = YAML.stringify(obj);
+      const m = NRT_RE.exec(text);
+      if (m) throw new AnalysisError(3, `confine dei domini: ${code} citerebbe un test (${m[0]}); analysis/ non referenzia mai un test (§1.1)`);
+      const root = rootOf(ws, level, customer);
+      const dir = join(root, "analysis", ANALYSIS_DIRS[type]);
+      const file = join(dir, `${code}.yaml`);
+      const hash = createHash("sha256").update(text).digest("hex");
+      const rel = relative(root, file).replace(/\\/g, "/");
+      const upd = db.prepare("update analysis_items set hash=?, path=? where code=?").run(hash, rel, code);
+      if (!upd.changes) db.prepare("insert into analysis_items(code,type,scope,path,hash,created_at) values (?,?,?,?,?,?)").run(code, type, scope, rel, hash, new Date().toISOString());
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, text);
+      return { code, file, obj };
+    })();
+  } finally { db.close(); }
+}
+
 // Item analitici di un tipo (e di uno scope) sotto una radice (customers/<C> o product).
 export function loadAnalysis(root, type, { scope = null } = {}) {
   const dir = join(root, "analysis", ANALYSIS_DIRS[type]);
