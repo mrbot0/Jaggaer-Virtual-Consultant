@@ -92,7 +92,10 @@ test("atlasIndex: voci dalla cache convalidata (prodotto e cliente); un SEL camb
   writeFileSync(join(dc, "note.yaml"), "id: note\n");
   const f = join(dc, "C.ACME.ADM.SEL.0001.yaml");
   utimesSync(f, 1700000000, 1700000000);
-  const labels = () => atlasIndex(ws, "ACME", "ADM").map((e) => `${e.code}=${e.label}/${e.role}/${e.strategies.length}`);
+  // 10/12/2026 (punto 9 del piano velocità/stabilità): la convalida file per file si prova con la verifica completa
+  // (trustMs 0); la lettura predefinita è incrementale e vede un SEL riscritto sul posto entro ATLAS_TRUST_MS
+  // (test/kb/atlas-perf-equivalenza.test.mjs)
+  const labels = (o = { trustMs: 0 }) => atlasIndex(ws, "ACME", "ADM", o).map((e) => `${e.code}=${e.label}/${e.role}/${e.strategies.length}`);
   assert.deepEqual(labels(), ["S.STD.ADM.SEL.0001=Salva/button/1", "C.ACME.ADM.SEL.0001=Cerca/button/1"]);
   assert.ok(readdirSync(join(ws, ".jvc/cache")).some((x) => x.startsWith("atlas-entry-")), "cache delle voci in .jvc/cache");
   writeFileSync(f, sel("C.ACME.ADM.SEL.0001", "Trova"));   // stessa dimensione, stesso mtime ⇒ vale la cache
@@ -100,4 +103,9 @@ test("atlasIndex: voci dalla cache convalidata (prodotto e cliente); un SEL camb
   assert.equal(labels()[1], "C.ACME.ADM.SEL.0001=Cerca/button/1");
   writeFileSync(f, sel("C.ACME.ADM.SEL.0001", "Crea ordine"));
   assert.equal(labels()[1], "C.ACME.ADM.SEL.0001=Crea ordine/button/1");
+  const { ATLAS_TRUST_MS } = await import("../../scripts/chrome/atlas.mjs");
+  const t = Date.now();
+  assert.equal(labels({ now: t })[1], "C.ACME.ADM.SEL.0001=Crea ordine/button/1", "lettura incrementale: verifica completa alla prima lettura");
+  writeFileSync(f, sel("C.ACME.ADM.SEL.0001", "Crea ordine nuovo"));
+  assert.equal(labels({ now: t + ATLAS_TRUST_MS })[1], "C.ACME.ADM.SEL.0001=Crea ordine nuovo/button/1", "riscrittura sul posto vista allo scadere della finestra");
 });

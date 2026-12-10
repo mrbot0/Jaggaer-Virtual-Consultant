@@ -19,6 +19,8 @@ import { checkSessionText } from "../lib/session-state.mjs";
 import { isMain } from "../../scripts/lib/is-main.mjs";
 import { contextBrief } from "../lib/agents-model.mjs";
 import { pluginVersionStatus } from "../lib/plugin-version.mjs";
+import { spawn as nodeSpawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const PLUGIN = "jaggaer-virtual-consultant";
 
@@ -31,6 +33,22 @@ export function versionLine(env = process.env) {
   const head = `Versione del plugin in uso: ${v.running ?? "sconosciuta"}`;
   if (v.status === "green") return `${head}.`;
   return `${head}. ${v.status === "red" ? "ATTENZIONE" : "Avviso"} (doctor plugin-version ${v.status === "red" ? "rosso" : "giallo"}): ${v.detail}${v.fix ? ` → ${v.fix}` : ""}.`;
+}
+
+// 10/12/2026 (punto 9 del piano velocità/stabilità): riscaldamento delle cache dell'Atlas dello scope attivo in un processo
+// staccato (scripts/kb/atlas-warm.mjs), mai atteso: il SessionStart (timeout 10 s) non paga la lettura dei SEL, la prima
+// lettura di pagina di observe-append e il primo atlas-build trovano la cache pronta. Solo se la cartella dei SEL esiste;
+// JVC_NO_WARM=1 lo spegne. Ogni errore si ignora qui (lo script traccia il suo esito in .jvc/cache/atlas-warm.jsonl).
+const WARM_SCRIPT = fileURLToPath(new URL("../../scripts/kb/atlas-warm.mjs", import.meta.url));
+export function warmAtlas(ws, customer, scope, env = process.env, spawn = nodeSpawn) {
+  try {
+    if (env.JVC_NO_WARM === "1" || !customer || !scope) return false;
+    if (!existsSync(join(ws, "customers", customer, "kb", "scopes", scope, "selectors"))) return false;
+    const child = spawn(process.execPath, [WARM_SCRIPT, "--workspace", ws, "--customer", customer, "--scope", scope], { detached: true, stdio: "ignore", windowsHide: true, env });
+    child?.on?.("error", () => { /* riscaldamento non avviato: la cache si riempie alla prima lettura */ });
+    child?.unref?.();
+    return true;
+  } catch { return false; }
 }
 
 // F0.3 (§53.1): verifica dell'integrità del pacchetto a ogni avvio di sessione (cache sugli mtime/ctime/dimensione in
@@ -88,7 +106,7 @@ function recoverMissedAudit(ws) {
   return n;
 }
 
-export function handle(input, env = process.env) {
+export function handle(input, env = process.env, { spawn = nodeSpawn } = {}) {
   const ws = workspaceRoot(input, env);
   if (!isJvcWorkspace(ws, env) && !env.JVC_WORKSPACE) return null;
   const sid = input.session_id;
@@ -126,6 +144,7 @@ export function handle(input, env = process.env) {
         lines.push(`Stato di sessione illeggibile (${chk.reason}): i guard negano tutto finché non esegui /${PLUGIN}:use customer ${pointer.customer}, che lo ripara (ne resta una copia .corrupt-<data>).`);
       } else {
         const s = chk.session;
+        warmAtlas(ws, pointer.customer, s.scope, env, spawn);
         lines.push(stateLine(s), pendingLine(s.pending), surprisesLine(s.surprises));
         // WP10d (D3): sintesi della console degli agenti (≤ 5 righe), dalle sole registrazioni degli hook
         try { lines.push(...contextBrief(ws, pointer.customer, sid, s)); } catch (err) { lines.push(`Agenti: sintesi non disponibile (${String(err?.message ?? err).slice(0, 120)})`); }

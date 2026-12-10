@@ -89,11 +89,21 @@ const entryOf = (text, f) => {
   const doc = parseSelText(text);
   return doc.id === code ? toEntry(code, doc) : null;
 };
-export function atlasIndex(ws, customer, scope) {
+// 10/12/2026 (punto 9 del piano velocità/stabilità): lettura incrementale (readYamlDirCached con trustMs). Una cartella dei
+// SEL con gli stessi file e lo stesso mtime dell'ultima verifica completa, fatta da meno di ATLAS_TRUST_MS, si legge dalla
+// cache senza uno stat per file (su AVVA ADM: 3–9 s ⇒ decine di ms per lettura di pagina). File aggiunti, tolti o
+// sostituiti per rinomina ⇒ verifica completa subito; un SEL riscritto sul posto da fuori dal plugin si vede entro
+// ATLAS_TRUST_MS. JVC_ATLAS_TRUST_MS=0 (o { trustMs: 0 }) ⇒ verifica completa a ogni lettura, come prima.
+export const ATLAS_TRUST_MS = 2 * 60 * 1000;
+export function atlasTrustMs(env = process.env) {
+  const v = env.JVC_ATLAS_TRUST_MS === undefined || env.JVC_ATLAS_TRUST_MS === "" ? NaN : Number(env.JVC_ATLAS_TRUST_MS);
+  return Number.isFinite(v) && v >= 0 ? v : ATLAS_TRUST_MS;
+}
+export function atlasIndex(ws, customer, scope, { trustMs = atlasTrustMs(), now = Date.now() } = {}) {
   if (!scope) return [];
   const out = [];
   const dirs = [join(ws, "product", "kb", "scopes", scope, "selectors"), ...(customer ? [join(ws, "customers", customer, "kb", "scopes", scope, "selectors")] : [])];
-  for (const d of dirs) for (const { value } of readYamlDirCached(ws, d, "atlas-entry", entryOf)) if (value) out.push(value);
+  for (const d of dirs) for (const { value } of readYamlDirCached(ws, d, "atlas-entry", entryOf, { trustMs, now })) if (value) out.push(value);
   return out;
 }
 
