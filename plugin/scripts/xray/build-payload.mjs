@@ -160,8 +160,15 @@ export async function buildPayload(ws, { customer, run, scope = null, outcomes =
   let all = executions;
   let allSkipped = skipped;
   if (scope) {
+    // 10/12/2026 (ciclo di bug fixing 4): un payload esistente ma illeggibile non si sovrascrive (prima: prev = null e le
+    // voci degli altri scope sparivano); nessun payload ⇒ si parte da zero come prima
     let prev = null;
-    try { prev = JSON.parse(readFileSync(payloadFile(ws, customer, run), "utf8")); } catch { prev = null; }
+    const pf = payloadFile(ws, customer, run);
+    if (existsSync(pf)) {
+      try { prev = JSON.parse(readFileSync(pf, "utf8")); } catch (err) {
+        throw new XrayError(2, `xray-payload.json illeggibile (runs/${run}/xray-payload.json): ${String(err?.message ?? err).split("\n")[0].slice(0, 160)} — con --scope le voci degli altri scope andrebbero perse: correggere il file o rigenerarlo senza --scope`);
+      }
+    }
     const others = Object.fromEntries(Object.entries(prev?.executions ?? {}).filter(([S]) => S !== scope));
     all = { ...others, ...executions };
     allSkipped = [...(Array.isArray(prev?.skipped) ? prev.skipped.filter((x) => CASE_RE.exec(String(x?.case ?? ""))?.[2] !== scope) : []), ...skipped];

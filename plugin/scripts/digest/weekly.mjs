@@ -54,12 +54,19 @@ export async function weekly({ ws, now = new Date(), env = process.env, customer
   const week = isoWeek(now);
   const dirs = [join(ws, "product"), ...customers.map((c) => join(ws, "customers", c))];
   return withLocks(dirs, async () => {
-    // 1 RACCOLTA (sola lettura)
-    const data = collect(ws, { customers, window: { from: week.from, to: week.to } });
-    // 2 NORMALIZZAZIONE: token per clienti, persone, fornitori, documenti
+    // 2 NORMALIZZAZIONE (prima della raccolta): token per clienti, persone, fornitori, documenti.
+    // 10/12/2026 (ciclo di bug fixing 4): un cliente con il profilo illeggibile non si raccoglie (i suoi nomi non sarebbero
+    // pseudonimizzati in product/): saltato e tracciato, gli altri proseguono (prima: profilo saltato in silenzio)
     const names = { customerNames: [], people: [], suppliers: [] };
-    for (const c of customers) { const n = customerNames(ws, c); for (const k of Object.keys(names)) names[k].push(...n[k]); }
+    const unnamed = [];
+    for (const c of customers) {
+      try { const n = customerNames(ws, c); for (const k of Object.keys(names)) names[k].push(...n[k]); } catch (err) { unnamed.push({ customer: c, error: String(err?.message ?? err) }); }
+    }
     const ps = pseudonymizer({ salt, customers, ...names });
+    // 1 RACCOLTA (sola lettura)
+    const named = customers.filter((c) => !unnamed.some((u) => u.customer === c));
+    const data = collect(ws, { customers: named, window: { from: week.from, to: week.to } });
+    data.errors.push(...unnamed.map((u) => ({ ...u, step: "pseudonimizzazione" })));
     const tok = (c) => ps.token("customer", c);
     const cond = (c) => (c ? { ...c, customers: c.customers.map(tok) } : null);
     // 3-5 ALLINEAMENTO, PORTABILITÀ, CONTRADDIZIONI
@@ -140,6 +147,11 @@ export async function weekly({ ws, now = new Date(), env = process.env, customer
         try { recordDigest(db, { now: now.toISOString() }); } finally { db.close(); }
         const st = reindex(root, dbf);
         reindexed[key] = { scanned: st.scanned, upserted: st.upserted, deprecated: st.deprecated };
+        // 10/12/2026 (ciclo di bug fixing 4): item e unità non indicizzati (prima: ignorati, il reindex risultava pulito)
+        if (st.errors?.length) {
+          reindexed[key].errors = st.errors.length;
+          errors.push({ customer: key, step: "reindex", error: ps.text(`${st.errors.length} file non indicizzati, per esempio ${st.errors.slice(0, 3).map((e) => `${e.code ?? e.file}: ${String(e.error).split("\n")[0]}`).join("; ")}`.slice(0, 400)) });
+        }
       } catch (err) {
         reindexed[key] = { error: true };
         errors.push({ customer: key, step: "reindex", error: ps.text(String(err?.message ?? err)) });
@@ -164,7 +176,11 @@ Digestione settimanale (§22, §45.6): lock su product/ e su ogni cliente; racco
 calibrazione (≥ 10 DEC); candidati S (DT-010) in attesa di approvazione; decadimenti; competence report
 (product/digest/<settimana>/competence-report.md); reindex; unlock. Non promuove, non cancella.
 
-Exit code: 0 ok · 1 argomenti non validi · 2 errore di sistema · 3 rifiutato (sale assente, lock attivo).`;
+Un cliente in errore (profilo illeggibile, DB illeggibile, reindex) è saltato in quel passo e tracciato in errors
+(pseudonimizzato); gli altri si digeriscono e il report si scrive comunque.
+
+Exit code: 0 ok · 1 argomenti non validi · 2 errore di sistema, oppure digestione parziale (errors non vuoto: ok:false,
+partial:true) · 3 rifiutato (sale assente, lock attivo).`;
 
 export async function run(argv, env = process.env) {
   const { opts } = parseArgs(argv);
@@ -175,8 +191,12 @@ export async function run(argv, env = process.env) {
   if (Number.isNaN(now.getTime())) return fail(asJson, 1, `data non valida: ${opts.date}`);
   try {
     const r = await weekly({ ws, now, env });
-    if (asJson) { const { text, ...rest } = r; console.log(JSON.stringify({ ok: true, ...rest })); } else console.log(r.text);
-    return 0;
+    // 10/12/2026 (ciclo di bug fixing 4): con errori per cliente la digestione è parziale ⇒ ok:false, partial:true, exit 2
+    // e una riga su stderr (prima: ok:true ed exit 0, gli errori solo dentro il report)
+    const partial = r.errors.length > 0;
+    if (asJson) { const { text, ...rest } = r; console.log(JSON.stringify({ ok: !partial, ...(partial ? { partial: true } : {}), ...rest })); } else console.log(r.text);
+    if (partial) console.error(`digestione parziale: ${r.errors.length} errori (${[...new Set(r.errors.map((e) => `${e.customer}: ${e.step}`))].join("; ")}) — vedi errors nel report`);
+    return partial ? 2 : 0;
   } catch (err) {
     if (err instanceof PseudonymError) return fail(asJson, 3, err.message);
     if (/lock attivo/.test(String(err?.message))) return fail(asJson, 3, `${err.message}: un'altra digestione è in corso (admin lock per vederlo)`);

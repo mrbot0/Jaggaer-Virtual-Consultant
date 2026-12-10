@@ -153,21 +153,41 @@ export const SCRIPT_CHECKS = Object.freeze({
   },
 });
 
-export function loadChecks(ws, customer, { cluster = null, codes = null } = {}) {
-  const all = loadItems(ws, { customer, types: ["CHK"] });
+// 10/12/2026 (ciclo di bug fixing 4): unreadable (facoltativo) raccoglie i CHK illeggibili che potrebbero appartenere alla
+// selezione — codice richiesto, oppure il testo grezzo cita il cluster (senza filtri: tutti). Prima sparivano in silenzio.
+export function loadChecks(ws, customer, { cluster = null, codes = null, unreadable = null } = {}) {
+  const errors = [];
+  const all = loadItems(ws, { customer, types: ["CHK"], errors });
+  if (unreadable) {
+    for (const e of errors) {
+      let raw = "";
+      try { raw = readFileSync(e.file, "utf8"); } catch { raw = null; }   // nemmeno leggibile come testo: si include
+      const inCodes = codes?.length ? codes.includes(e.code) : true;
+      const inCluster = cluster ? raw == null || raw.includes(cluster) : true;
+      if (inCodes && inCluster) unreadable.push(e);
+    }
+  }
   return all.filter((c) => (codes?.length ? codes.includes(c.id) : true) && (cluster ? (c.cluster ?? []).includes(cluster) : true)).sort((a, b) => a.id.localeCompare(b.id));
 }
 
 export function runChecks(ctx, { cluster = null, codes = null } = {}) {
-  const checks = loadChecks(ctx.ws, ctx.customer, { cluster, codes });
-  if (!checks.length) throw new ChecksError(1, `nessun check${cluster ? ` nel cluster ${cluster}` : ""}${codes?.length ? ` fra ${codes.join(", ")}` : ""}`);
+  const unreadable = [];
+  const checks = loadChecks(ctx.ws, ctx.customer, { cluster, codes, unreadable });
+  if (!checks.length && !unreadable.length) throw new ChecksError(1, `nessun check${cluster ? ` nel cluster ${cluster}` : ""}${codes?.length ? ` fra ${codes.join(", ")}` : ""}`);
   const results = [];
   const planSteps = [];
   for (const c of checks) {
     const impl = c.how?.script ? SCRIPT_CHECKS[c.how.script] : null;
     // giro 1: uno script nominato ma non implementato fallisce (fail-closed), mai un passo del browser silenzioso
-    let r = c.how?.script && !impl ? { status: "fail", detail: `how.script ${c.how.script} non implementato in checks-run: il check non si può eseguire` }
-      : impl ? impl(ctx) : { status: "browser", detail: `da eseguire sul browser: ${c.how?.verb} ${c.how?.target ?? ""} · atteso ${c.how?.expect}` };
+    // 10/12/2026 (ciclo di bug fixing 4): un check che va in errore è un fail con il motivo e gli altri proseguono
+    // (prima l'eccezione fermava tutto il giro: exit 2 senza alcun esito)
+    let r;
+    try {
+      r = c.how?.script && !impl ? { status: "fail", detail: `how.script ${c.how.script} non implementato in checks-run: il check non si può eseguire` }
+        : impl ? impl(ctx) : { status: "browser", detail: `da eseguire sul browser: ${c.how?.verb} ${c.how?.target ?? ""} · atteso ${c.how?.expect}` };
+    } catch (err) {
+      r = { status: "fail", detail: `${c.how.script}: errore nell'esecuzione del check (${String(err?.message ?? err).split("\n")[0].slice(0, 200)}): esito non determinato` };
+    }
     if (r.status === "browser") {
       const n = planSteps.length + 1;
       planSteps.push(c.how?.target
@@ -176,6 +196,7 @@ export function runChecks(ctx, { cluster = null, codes = null } = {}) {
     }
     results.push({ code: c.id, title: c.title, kind: c.kind, status: r.status, detail: r.detail, via: c.how?.script && r.status !== "browser" ? "script" : "browser", ...(r.items ? { items: r.items } : {}) });
   }
+  for (const u of unreadable) results.push({ code: u.code, title: null, kind: null, status: "fail", detail: `CHK illeggibile (${u.error}): il check non si può eseguire, correggere il file`, via: "script" });
   const blocked = results.some((r) => r.status === "fail");
   return { results, plan_steps: planSteps, blocked };
 }

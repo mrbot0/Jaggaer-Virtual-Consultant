@@ -61,8 +61,8 @@ export function decide(caso, { results: all = [], fingerprint = null, greenPrece
     return { from, to: "shadow", reason: "caso valido e lint puliti: in shadow (esecuzioni che non contano per il verdetto)" };
   }
   if (from === "shadow") {
-    const ctr = openCtr.filter((c) => subjects.has(c.a_code) || subjects.has(c.b_code) || subjects.has(c.subject));
-    if (ctr.length) return stay(`contraddizione aperta sul soggetto (${ctr.map((c) => c.code).join(", ")}): mai promuovere`);
+    const ctr = openCtr.filter((c) => c.unreadable || subjects.has(c.a_code) || subjects.has(c.b_code) || subjects.has(c.subject));
+    if (ctr.length) return stay(`contraddizione aperta sul soggetto (${ctr.map((c) => (c.unreadable ? `${c.code} illeggibile: ${c.error ?? "?"}` : c.code)).join(", ")}): mai promuovere`);
     if (caso.genre === "NEG" && !(caso.expected_errors ?? []).length) return stay("un NEG si promuove solo con gli errori attesi (ERR) dichiarati");
     // il precedente verde si ricava dai risultati (greenPrecedent), mai dalla dichiarazione del caso stesso
     const fast = caso.epistemic_at_generation?.shape === "consolidato" && greenPrecedent === true;
@@ -78,7 +78,13 @@ export function openContradictions(ws, customer) {
   const dir = join(ws, "customers", customer, "contradictions");
   if (!existsSync(dir)) return [];
   const out = [];
-  for (const f of readdirSync(dir).filter((x) => /\.ya?ml$/.test(x))) { try { const c = YAML.parse(readFileSync(join(dir, f), "utf8")); if (c && !["risolta", "resolved", "closed", "chiusa"].includes(String(c.status ?? "open").toLowerCase())) out.push({ code: c.id ?? c.code ?? f, a_code: c.a_code ?? null, b_code: c.b_code ?? null, subject: c.subject ?? null }); } catch { /* ignorato */ } }
+  // 10/12/2026 (ciclo di bug fixing 4): una CTR illeggibile non è «nessuna contraddizione» (prima: ignorata, e il caso
+  // si promuoveva): vale come aperta su qualunque soggetto finché il file non si corregge
+  for (const f of readdirSync(dir).filter((x) => /\.ya?ml$/.test(x))) {
+    let c;
+    try { c = YAML.parse(readFileSync(join(dir, f), "utf8")); } catch (err) { out.push({ code: f, unreadable: true, error: String(err?.message ?? err).split("\n")[0].slice(0, 200) }); continue; }
+    if (c && !["risolta", "resolved", "closed", "chiusa"].includes(String(c.status ?? "open").toLowerCase())) out.push({ code: c.id ?? c.code ?? f, a_code: c.a_code ?? null, b_code: c.b_code ?? null, subject: c.subject ?? null });
+  }
   return out;
 }
 

@@ -163,7 +163,7 @@ function reindexDb(db, root, { clustersDir, recompute }) {
     try { const d = YAML.parse(readFileSync(file, "utf8")); if (d?.type === "DOC" && typeof d.reliability?.score === "number") docReliability.set(d.id, d.reliability.score); } catch { /* validato sotto */ }
   }
   // giro 1 (M10): le unità si indicizzano PRIMA degli item, così una fonte U.* risolve il suo DOC
-  const unitStats = indexUnits(db, join(root, "sources", "units"), { root });
+  const unitStats = indexUnits(db, join(root, "sources", "units"), { root, onError: trace });
   const unitDocSt = db.prepare("select doc from units where code=?");
   const unitDoc = (code) => unitDocSt.get(code)?.doc ?? null;
   // 18/11/2026: i file si leggono e si validano FUORI dalla transazione, a lotti; ogni lotto si scrive in una transazione
@@ -290,8 +290,10 @@ Scansiona <dir>/kb, calcola l'hash di ogni item YAML, aggiorna items e
 items_fts nel DB SQLite; deprecato per gli item spariti dal filesystem.
 --clusters: cartella dei file CLS da caricare in clusters (default: clusters/ del plugin).
 --recompute: ricalcola confidenza, peso e qualità anche degli item invariati.
+Item e unità illeggibili o non validi non fermano la scansione: finiscono in errors (file, codice, motivo).
 
-Exit code: 0 ok · 1 errore utente (argomenti mancanti) · 2 errore di sistema.`);
+Exit code: 0 ok · 1 errore utente (argomenti mancanti) · 2 errore di sistema, oppure indice parziale (errors non
+vuoto: ok:false, partial:true; gli altri file sono indicizzati).`);
 }
 
 if (isMain(import.meta.url)) {
@@ -308,8 +310,12 @@ if (isMain(import.meta.url)) {
   try {
     const ci = a.indexOf("--clusters");
     const stats = reindex(root, db, { ...(ci >= 0 && a[ci + 1] ? { clustersDir: a[ci + 1] } : {}), recompute: a.includes("--recompute") });
-    console.log(JSON.stringify(asJson ? { ok: true, ...stats } : stats));
-    process.exit(0);
+    // 10/12/2026 (ciclo di bug fixing 4): file non indicizzati ⇒ indice parziale: ok:false, partial:true, exit 2 e i file
+    // su stderr (prima: ok:true ed exit 0 anche con errors pieno)
+    const partial = stats.errors.length > 0;
+    console.log(JSON.stringify(asJson ? { ok: !partial, ...(partial ? { partial: true } : {}), ...stats } : stats));
+    if (partial) console.error(`indice parziale: ${stats.errors.length} file non indicizzati (gli altri sì): ${stats.errors.slice(0, 10).map((e) => `${e.file} (${String(e.error).split("\n")[0]})`).join("; ")}`);
+    process.exit(partial ? 2 : 0);
   } catch (err) {
     if (asJson) console.log(JSON.stringify({ ok: false, error: String(err?.message ?? err) }));
     else console.error(`errore di sistema: ${err?.message ?? err}`);

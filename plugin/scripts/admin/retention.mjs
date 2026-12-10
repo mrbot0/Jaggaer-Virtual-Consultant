@@ -149,7 +149,8 @@ export function verifyApproval(ws, c, { sid, token, now = Date.now() }) {
   return { file, grant: g.record };
 }
 
-export async function retention({ ws, customer: c, apply = false, token = null, sid = null, now = new Date() }) {
+// remove: la rimozione di un percorso (rmSync; un parametro solo per provare il caso di un file che non si rimuove)
+export async function retention({ ws, customer: c, apply = false, token = null, sid = null, now = new Date(), remove = rmSync }) {
   if (!CUSTOMER_RE.test(String(c ?? ""))) throw new Error(`codice cliente non valido: ${c}`);
   if (!existsSync(join(ws, "customers", c))) throw new Error(`cliente inesistente: customers/${c}`);
   const all = candidates(ws, c, { now: now.getTime() });
@@ -172,7 +173,7 @@ export async function retention({ ws, customer: c, apply = false, token = null, 
   const pending = all.items.filter((x) => !cand.items.includes(x)).map((x) => x.path);
   // giro 1 (m12): sotto il lock del cliente (nessuna digestione o promozione in corso)
   try {
-    return await withLock(join(ws, "customers", c), "knowledge", 10 * 60000, () => applyRemoval({ ws, c, sid, now, file, grant, cand, pending, mfile, dep }));
+    return await withLock(join(ws, "customers", c), "knowledge", 10 * 60000, () => applyRemoval({ ws, c, sid, now, file, grant, cand, pending, mfile, dep, remove }));
   } catch (err) {
     if (/lock attivo/.test(String(err?.message))) throw new RetentionRefusal(`${err.message}: una digestione o una promozione è in corso sul cliente (admin lock)`);
     throw err;
@@ -182,30 +183,42 @@ export async function retention({ ws, customer: c, apply = false, token = null, 
 export const deprecationFile = (ws, c) => join(ws, ".jvc", "retention", `${c}.json`);
 function readDeprecation(f) { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return {}; } }
 
-async function applyRemoval({ ws, c, sid, now, file, grant, cand, pending, mfile, dep }) {
+// 10/12/2026 (ciclo di bug fixing 4): un percorso che non si rimuove (file bloccato, link comparso) non ferma gli altri e
+// non finisce nel certificato come rimosso: resta fra i deprecati, è elencato in failed e il certificato è «parziale»
+// (prima: certificato scritto con TUTTI i percorsi come rimossi, poi il primo errore fermava il giro e lasciava elenco
+// di deprecazione e indice non aggiornati). Il certificato si scrive «in corso» prima di rimuovere, poi si riscrive.
+async function applyRemoval({ ws, c, sid, now, file, grant, cand, pending, mfile, dep, remove = rmSync }) {
   consumeGrants(file, [grant], { date: now });
   const realRoot = realOf(join(ws, "customers", c));
-  const removed = cand.items.map((x) => ({ ...x, files: files(join(ws, x.path)).map((f) => ({ path: rel(ws, f), sha256: lstatSync(f).isSymbolicLink() ? null : sha(readFileSync(f)), bytes: lstatSync(f).size })) }));
+  const listed = cand.items.map((x) => ({ ...x, files: files(join(ws, x.path)).map((f) => ({ path: rel(ws, f), sha256: lstatSync(f).isSymbolicLink() ? null : sha(readFileSync(f)), bytes: lstatSync(f).size })) }));
   const cdir = join(ws, ".jvc", "retention-certificates");
   mkdirSync(cdir, { recursive: true });
   const cfile = join(cdir, `${c}-${now.toISOString().replace(/[:.]/g, "-")}.json`);
-  const cert = { kind: "retention", customer: c, executed_at: now.toISOString(), session: sid, approval: { hash: grant.hash, approver_declared: grant.approver_declared, ts: grant.ts },
-    policy: cand.policy, removed, archivable: cand.archivable, never: ["kb/", "lessons/", "decisions/", "outcomes/", "analysis/", "product/", "audit/", "explore/sitemap.json"] };
+  const cert = { kind: "retention", customer: c, status: "in corso", executed_at: now.toISOString(), session: sid, approval: { hash: grant.hash, approver_declared: grant.approver_declared, ts: grant.ts },
+    policy: cand.policy, removed: listed, failed: [], archivable: cand.archivable, never: ["kb/", "lessons/", "decisions/", "outcomes/", "analysis/", "product/", "audit/", "explore/sitemap.json"] };
   cert.certificate_sha256 = sha(canonical(cert));
   writeFileSync(cfile, JSON.stringify(cert, null, 2) + "\n");
   // Scadenza: si rimuovono SOLO i percorsi elencati (dentro customers/<C>/, categorie ammesse)
   const base = join(ws, "customers", c) + sep;
+  const done = [];
+  const failed = [];
   for (const x of cand.items) {
     const abs = join(ws, x.path);
-    if (!abs.startsWith(base)) throw new RetentionRefusal(`percorso fuori dal cliente: ${x.path}`);
-    contained(realRoot, abs);   // giro 1 (I3): di nuovo subito prima di rimuovere (nessun link, dentro il cliente)
-    rmSync(abs, { recursive: true, force: true, maxRetries: 3 });
+    try {
+      if (!abs.startsWith(base)) throw new RetentionRefusal(`percorso fuori dal cliente: ${x.path}`);
+      contained(realRoot, abs);   // giro 1 (I3): di nuovo subito prima di rimuovere (nessun link, dentro il cliente)
+      remove(abs, { recursive: true, force: true, maxRetries: 3 });
+      done.push(x);
+    } catch (err) {
+      failed.push({ path: x.path, category: x.category, error: String(err?.message ?? err).split("\n")[0].slice(0, 200) });
+    }
   }
+  const gone = new Set(done.map((x) => x.path));
   // la mappa del sito resta: perde solo i riferimenti `file` alle pagine rimosse
   let sitemap;
-  try { sitemap = unlinkSitemapPages(ws, c, cand.items.filter((x) => x.category === "explore").map((x) => x.path)); } catch (err) { sitemap = { error: String(err?.message ?? err).slice(0, 200) }; }
-  // l'elenco di deprecazione perde ciò che è stato rimosso
-  const left = Object.fromEntries(Object.entries(dep.items).filter(([k]) => !cand.items.some((x) => x.path === k)));
+  try { sitemap = unlinkSitemapPages(ws, c, done.filter((x) => x.category === "explore").map((x) => x.path)); } catch (err) { sitemap = { error: String(err?.message ?? err).slice(0, 200) }; }
+  // l'elenco di deprecazione perde ciò che è stato rimosso (un percorso non rimosso resta: il prossimo --apply lo riprova)
+  const left = Object.fromEntries(Object.entries(dep.items).filter(([k]) => !gone.has(k)));
   writeFileSync(mfile, JSON.stringify({ customer: c, updated_at: now.toISOString(), items: left }, null, 2) + "\n");
   // l'indice perde le OBS e i report rimossi
   const dbf = join(ws, "customers", c, "knowledge.db");
@@ -213,19 +226,24 @@ async function applyRemoval({ ws, c, sid, now, file, grant, cand, pending, mfile
     const { openDb } = await import("../kb/db.mjs");
     const db = openDb(dbf);
     try {
-      const obs = cand.items.filter((x) => x.category === "observations").map((x) => x.path.split("/").pop().replace(/\.ya?ml$/, ""));
-      const rep = cand.items.filter((x) => x.category === "reports").map((x) => x.path.split("/").pop().replace(/\.ya?ml$/, ""));
+      const obs = done.filter((x) => x.category === "observations").map((x) => x.path.split("/").pop().replace(/\.ya?ml$/, ""));
+      const rep = done.filter((x) => x.category === "reports").map((x) => x.path.split("/").pop().replace(/\.ya?ml$/, ""));
       db.transaction(() => {
         for (const o of obs) db.prepare("delete from observations where code = ?").run(o);
         for (const r of rep) db.prepare("delete from reports where code = ?").run(r);
       })();
     } finally { db.close(); }
   }
+  // certificato definitivo: i soli percorsi rimossi, quelli falliti con il motivo
+  delete cert.certificate_sha256;
+  Object.assign(cert, { status: failed.length ? "parziale" : "completata", removed: listed.filter((x) => gone.has(x.path)), failed });
+  cert.certificate_sha256 = sha(canonical(cert));
+  writeFileSync(cfile, JSON.stringify(cert, null, 2) + "\n");
   try {
     appendAudit(ws, { session: sid, customer: c, kind: "decision", actor: "script:admin-retention",
-      payload: { retention: c, removed: cand.items.length, certificate: rel(ws, cfile), certificate_sha256: cert.certificate_sha256 } });
+      payload: { retention: c, removed: done.length, failed: failed.length, certificate: rel(ws, cfile), certificate_sha256: cert.certificate_sha256 } });
   } catch { /* il certificato resta la prova */ }
-  return { dry_run: false, customer: c, removed: cand.items.length, pending_deprecation: pending, sitemap, archivable: cand.archivable, certificate: cfile, certificate_sha256: cert.certificate_sha256 };
+  return { dry_run: false, customer: c, removed: done.length, ...(failed.length ? { partial: true, failed } : {}), pending_deprecation: pending, sitemap, archivable: cand.archivable, certificate: cfile, certificate_sha256: cert.certificate_sha256 };
 }
 
 // explore/sitemap.json (formato di hooks/lib/explore-capture.mjs: { v: 1, pages: { <firma>: { file: "pages/<nome>", … } } }):
@@ -254,9 +272,11 @@ oltre 30 giorni (sitemap.json resta, senza i riferimenti alle pagine rimosse); r
 (customers/<C>/config/retention.yaml per cliente); l'audit non si rimuove mai (oltre 24 mesi: archiviabile fuori repo);
 la conoscenza mai.
 Senza --apply: elenco degli scaduti. --apply: UNA approvazione con frase \`APPROVO RETENTION <C>\` (monouso),
-certificato in <workspace>/.jvc/retention-certificates/, rimozione dei soli percorsi scaduti.
+certificato in <workspace>/.jvc/retention-certificates/, rimozione dei soli percorsi scaduti. Un percorso che non si
+rimuove non ferma gli altri: resta deprecato, è in failed e il certificato è «parziale».
 
-Exit code: 0 ok · 1 argomenti non validi · 2 errore di sistema · 3 approvazione mancante o non valida.`;
+Exit code: 0 ok · 1 argomenti non validi · 2 errore di sistema, oppure rimozione parziale (ok:false, partial:true) ·
+3 approvazione mancante o non valida.`;
 
 export async function run(argv, env = process.env) {
   const { opts, positional } = parseArgs(argv, { flags: ["apply"] });
@@ -269,8 +289,10 @@ export async function run(argv, env = process.env) {
     const { resolveSessionId } = await import("./session.mjs");
     const sid = resolveSessionId({ workspace: ws, arg: opts.session, env });
     const r = await retention({ ws, customer: c, apply: !!opts.apply, token: opts.approval ?? null, sid });
-    console.log(JSON.stringify({ ok: true, ...r }));
-    return 0;
+    // 10/12/2026 (ciclo di bug fixing 4): rimozione parziale ⇒ ok:false, partial:true, exit 2 e i falliti su stderr
+    console.log(JSON.stringify({ ok: !r.partial, ...r }));
+    if (r.partial) console.error(`retention parziale: ${r.failed.length} percorsi non rimossi (restano deprecati, il prossimo --apply li riprova): ${r.failed.map((x) => `${x.path} (${x.error})`).join("; ")}`);
+    return r.partial ? 2 : 0;
   } catch (err) {
     if (err instanceof RetentionRefusal) return fail(asJson, 3, err.message);
     if (/non valido|inesistente/.test(String(err?.message))) return fail(asJson, 1, err.message);

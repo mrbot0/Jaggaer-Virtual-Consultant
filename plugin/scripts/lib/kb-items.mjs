@@ -51,9 +51,15 @@ export function loadItem(ws, code, customer = null) {
 }
 
 // Tutti gli item (prodotto + cliente) di uno scope o di tutti, filtrati per tipo.
-export function loadItems(ws, { customer = null, scope = null, types = null } = {}) {
+// 10/12/2026 (ciclo di bug fixing 4): errors (facoltativo, un array) raccoglie i file con il nome di un item del tipo
+// richiesto ma illeggibili ({ file, code, error }); senza, restano saltati come prima. Chi decide su un elenco (check da
+// eseguire, contraddizioni aperte) lo passa, così un file rotto non vale come «item assente».
+export function loadItems(ws, { customer = null, scope = null, types = null, errors = null } = {}) {
   const roots = [join(ws, "product", "kb"), ...(customer ? [join(ws, "customers", customer, "kb")] : [])];
   const out = [];
+  const parseTraced = (f, code) => {
+    try { return YAML.parse(readFileSync(f, "utf8")); } catch (err) { errors?.push({ file: f, code, error: String(err?.message ?? err).split("\n")[0].slice(0, 200) }); return null; }
+  };
   for (const r of roots) {
     const dirs = scope ? [join(r, "scopes", scope), join(r, "handoffs")] : [join(r, "scopes"), join(r, "handoffs")];
     for (const d of dirs) for (const f of walk(d)) {
@@ -61,12 +67,12 @@ export function loadItems(ws, { customer = null, scope = null, types = null } = 
       const m = CODE_RE.exec(code);
       if (!m || (types && !types.includes(m[4]))) continue;
       if (scope && m[4] === "HND" && !code.includes(`.${scope}.`)) {
-        const it = parseFile(f);
+        const it = parseTraced(f, code);
         if (!it || ![it.from_scope, it.to_scope, it.owner_of_test].includes(scope)) continue;
         if (it.id === code) out.push(it);
         continue;
       }
-      const it = parseFile(f);
+      const it = parseTraced(f, code);
       if (it && it.id === code) out.push(it);
     }
   }
