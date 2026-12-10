@@ -6,6 +6,10 @@ Le versioni seguono `x.y.z`. Claude Code tiene i plugin in cache per versione
 aggiunge qui la sua voce. `doctor` (controllo `plugin-version`) e il contesto di avvio della sessione avvisano quando il
 marketplace installato ha una versione più nuova di quella in uso.
 
+## 3.4.0 — 2026-12-10
+
+- branch `perf/velocita-stabilita`: da completare con le modifiche del rilascio.
+
 ## 3.3.0 — 2026-12-10
 
 Revisione di ingestione e digestione provata end-to-end su documenti ENEL, più quattro cicli di bug fixing, uniti nel
