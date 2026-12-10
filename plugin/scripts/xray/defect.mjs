@@ -166,9 +166,16 @@ export function priorPublication(file, queue) {
   if (typeof p.key === "string" && ISSUE_KEY.test(p.key)) return { key: p.key, existing: true };
   if (p.queued && typeof p.id === "string") {
     let entry = null;
-    try { entry = queue?.list().find((e) => e.id === p.id) ?? null; } catch (err) {
+    let unreadable = null;
+    try {
+      const s = typeof queue?.scan === "function" ? queue.scan() : { entries: queue?.list() ?? [], unreadable: [] };
+      entry = s.entries.find((e) => e.id === p.id) ?? null;
+      unreadable = s.unreadable.find((u) => u.id === p.id) ?? null;
+    } catch (err) {
       throw new XrayError(2, `coda offline illeggibile: ${String(err?.message ?? err).split("\n")[0].slice(0, 160)} — la voce ${p.id} potrebbe essere ancora pendente: nessuna ripubblicazione (rischio di un Defect doppio)`);
     }
+    // perf-2: la voce esiste ma è illeggibile ⇒ non è «sparita» (prima: list() la scartava e il Defect si ripubblicava)
+    if (unreadable && !entry) throw new XrayError(2, `voce di coda ${p.id} illeggibile (${unreadable.error}): potrebbe essere ancora pendente o già inviata — nessuna ripubblicazione (rischio di un Defect doppio), correggere il file`);
     if (entry?.status === "sent" && typeof entry.key === "string") return { key: entry.key, existing: true, via: p.id };
     if (entry && entry.status !== "failed") return { queued: true, id: p.id, existing: true };
   }

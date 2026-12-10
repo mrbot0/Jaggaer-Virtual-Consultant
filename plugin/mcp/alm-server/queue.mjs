@@ -2,7 +2,8 @@
 // importResults / createDefect (o nella pubblicazione di un run) scrive il payload nel dossier
 // (customers/<C>/runs/<RUN>/xray-payload.json, voce dello scope) e un indice customers/<C>/queue/<id>.json, e
 // restituisce { queued: true, id }. retryQueued() ripete le voci pendenti; le voci non si cancellano mai: passano a
-// status sent (con la chiave ottenuta) o failed (errore non di rete: da guardare, non si ripete da sola).
+// status sent (con la chiave ottenuta), failed (errore non di rete: da guardare, non si ripete da sola) o uncertain
+// (invio iniziato senza esito registrato: da verificare nell'ALM, mai reinviata da sola; requeue la rimette pending).
 // Nessun segreto nella coda: i messaggi d'errore sono già redatti dagli adattatori.
 import { readFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -16,6 +17,8 @@ const RUN = /^RUN\.([A-Z0-9]{4})\.\d{8}\.\d{4}\.[A-Z0-9]{3}$/;
 const ID = /^Q\.\d{14}\.[0-9a-f]{6}$/;
 const stamp = (d) => d.toISOString().replace(/[-:T]/g, "").slice(0, 14);
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
+const SENT_SUFFIX = ".sent.json";
+const errText = (err) => String(err?.message ?? err).split("\n")[0].slice(0, 200);
 
 export const payloadFile = (ws, customer, run) => join(ws, "customers", customer, "runs", run, "xray-payload.json");
 export const publishedFile = (ws, customer, run) => join(ws, "customers", customer, "runs", run, "xray-published.json");
@@ -93,15 +96,51 @@ export class OfflineQueue {
     return { queued: true, id, ...(entry.payload_ref ? { payload: entry.payload_ref.file } : {}) };
   }
 
-  list() {
-    if (!existsSync(this.dir)) return [];
-    return readdirSync(this.dir).filter((f) => f.endsWith(".json") && ID.test(f.slice(0, -5))).sort().map((f) => readJson(join(this.dir, f))).filter((e) => e && ID.test(e.id));
+  // 10/12/2026 (perf-2, fallimenti silenziosi): scan() → { entries, unreadable }. Prima list() scartava in silenzio le
+  // voci illeggibili (JSON rotto, id non valido): sparivano dallo stato, dal retry e — peggio — una voce citata da un
+  // Defect valeva come «sparita» e il Defect si ripubblicava. Ora sono riportate (file, errore) e restano sul disco.
+  // Lo stato «inviata» registrato a lato (<id>.sent.json, quando la riscrittura della voce non è riuscita) vale come sent.
+  scan() {
+    if (!existsSync(this.dir)) return { entries: [], unreadable: [] };
+    const names = readdirSync(this.dir);
+    const sidecars = new Set(names.filter((f) => f.endsWith(SENT_SUFFIX)));
+    const entries = [];
+    const unreadable = [];
+    for (const f of names.filter((x) => x.endsWith(".json") && ID.test(x.slice(0, -5))).sort()) {
+      let e;
+      try { e = JSON.parse(readFileSync(join(this.dir, f), "utf8")); } catch (err) { unreadable.push({ id: f.slice(0, -5), file: join(this.dir, f), error: errText(err) }); continue; }
+      if (!e || typeof e !== "object" || !ID.test(String(e.id ?? "")) || e.id !== f.slice(0, -5)) { unreadable.push({ id: f.slice(0, -5), file: join(this.dir, f), error: "voce non valida (id assente o diverso dal nome del file)" }); continue; }
+      if (e.status !== "sent" && sidecars.has(`${e.id}${SENT_SUFFIX}`)) {
+        try {
+          const s = JSON.parse(readFileSync(join(this.dir, `${e.id}${SENT_SUFFIX}`), "utf8"));
+          if (s?.id === e.id && typeof s.key === "string") { Object.assign(e, { status: "sent", key: s.key, sent_at: s.sent_at ?? null, last_error: null, sent_recorded_via: "sidecar" }); delete e.in_flight_at; }
+        } catch (err) { unreadable.push({ id: e.id, file: join(this.dir, `${e.id}${SENT_SUFFIX}`), error: errText(err) }); }
+      }
+      entries.push(e);
+    }
+    return { entries, unreadable };
   }
+  list() { return this.scan().entries; }
   status() {
-    const all = this.list();
+    const { entries: all, unreadable } = this.scan();
     const by = (s) => all.filter((e) => e.status === s);
-    return { customer: this.customer, pending: by("pending").length, sent: by("sent").length, failed: by("failed").length,
-      items: all.filter((e) => e.status !== "sent").map((e) => ({ id: e.id, op: e.op, run: e.run, scope: e.scope, status: e.status, attempts: e.attempts, created_at: e.created_at, last_error: e.last_error })) };
+    const uncertain = by("uncertain").length;
+    return { customer: this.customer, pending: by("pending").length, sent: by("sent").length, failed: by("failed").length, ...(uncertain ? { uncertain } : {}),
+      items: all.filter((e) => e.status !== "sent").map((e) => ({ id: e.id, op: e.op, run: e.run, scope: e.scope, status: e.status, attempts: e.attempts, created_at: e.created_at, last_error: e.last_error })),
+      ...(unreadable.length ? { unreadable } : {}) };
+  }
+  // Stato «inviata» registrato a lato: un file NUOVO (la riscrittura della voce può fallire per un file bloccato, EPERM).
+  saveSentSidecar(e) { writeFileAtomic(join(this.dir, `${e.id}${SENT_SUFFIX}`), `${JSON.stringify({ id: e.id, key: e.key, sent_at: e.sent_at }, null, 2)}\n`); }
+  // Decisione umana su una voce uncertain (o failed) dopo la verifica nell'ALM: torna pending e il retry la invierà.
+  requeue(id) {
+    if (!ID.test(String(id ?? ""))) throw new AlmError("input", `voce di coda non valida: ${JSON.stringify(id)}`);
+    const e = this.list().find((x) => x.id === id);
+    if (!e) throw new AlmError("input", `voce ${id} assente o illeggibile`);
+    if (!["uncertain", "failed"].includes(e.status)) throw new AlmError("input", `voce ${id} in stato ${e.status}: si rimettono in coda solo le voci uncertain o failed`);
+    delete e.in_flight_at;
+    Object.assign(e, { status: "pending", requeued_at: new Date().toISOString() });
+    this.save(e);
+    return { id, status: "pending" };
   }
   payloadOf(entry) {
     if (!entry.payload_ref) return entry.payload;
@@ -120,39 +159,97 @@ export class OfflineQueue {
       const results = await materializeResults(this.ws, this.customer, p.results, { allowInline: false });
       let key = p.execution_key ?? p.executionKey ?? (entry.run && entry.scope ? executionFor(this.ws, this.customer, this.checkRun(entry.run), entry.scope) : null);
       let created = false;
+      // perf-2: dopo un'azione riuscita nell'ALM, un file locale non scritto è un avviso (warnings), non un errore che
+      // farebbe passare la voce a failed perdendo la chiave appena ottenuta
+      const warnings = [];
       if (key) assertOwned(this.ws, this.customer, key, this.env, { run: entry.run, scope: entry.scope, entry });
       else {
         key = (await adapter.createExecution(p.execution)).key;
         created = true;
-        if (entry.run && entry.scope) recordExecution(this.ws, this.customer, entry.run, entry.scope, key, entry.id, { session_code: sessionCodeOf(this.ws, this.customer, this.env) });
+        if (entry.run && entry.scope) {
+          try { recordExecution(this.ws, this.customer, entry.run, entry.scope, key, entry.id, { session_code: sessionCodeOf(this.ws, this.customer, this.env) }); } catch (err) { warnings.push(`xray-executions.json non aggiornato (${key}): ${errText(err)}`); }
+        }
       }
       const report = await adapter.importResults(key, results);
-      if (entry.run && entry.scope) recordPublished(this.ws, this.customer, entry.run, entry.scope, { execution_key: key, imported_at: new Date().toISOString(), tests: report.tests, evidence: report.evidence, via: entry.id });
-      return { key, report, created };
+      if (entry.run && entry.scope) {
+        try { recordPublished(this.ws, this.customer, entry.run, entry.scope, { execution_key: key, imported_at: new Date().toISOString(), tests: report.tests, evidence: report.evidence, via: entry.id }); } catch (err) { warnings.push(`xray-published.json non aggiornato (${key}): ${errText(err)}`); }
+      }
+      return { key, report, created, ...(warnings.length ? { warnings } : {}) };
     }
     const d = { ...p.defect, attachments: await materializeAttachments(this.ws, this.customer, p.defect?.attachments ?? [], { allowInline: false }) };
     const r = await adapter.createDefect(d);
     return { key: r.key, report: null, created: true };
   }
 
+  // 10/12/2026 (perf-2, fallimenti silenziosi):
+  //  - autenticazione UNA volta prima del giro: se fallisce (credenziali, host rifiutato, configurazione) le voci restano
+  //    pending con l'errore e auth_error lo riporta (prima: ogni voce riprovava, falliva e passava a failed, definitiva);
+  //    un errore d'autenticazione a metà giro (token scaduto) lascia pending quella voce e le successive;
+  //  - marcatore «in volo» salvato PRIMA dell'invio (se non si salva, la voce non parte); dopo l'invio riuscito lo stato
+  //    sent si registra nella voce o, se non si riesce, in un file a lato; se nemmeno quello riesce la voce resta «in
+  //    volo» (unrecorded) e il giro successivo la passa a uncertain senza reinviarla (prima: eccezione, giro interrotto e
+  //    voce pending ⇒ il retry successivo apriva un secondo Defect);
+  //  - voci illeggibili riportate in unreadable (prima: sparite).
   async retryQueued(adapter, { now = () => new Date() } = {}) {
-    const out = { sent: [], still_queued: [], failed: [] };
-    let authed = false;
-    for (const e of this.list().filter((x) => x.status === "pending")) {
-      e.attempts += 1;
-      e.last_attempt_at = now().toISOString();
-      try {
-        if (!authed) { await adapter.authenticate(); authed = true; }
-        const r = await this.send(adapter, e);
-        Object.assign(e, { status: "sent", key: r.key, sent_at: now().toISOString(), last_error: null });
-        out.sent.push({ id: e.id, op: e.op, key: r.key, created: r.created });
-      } catch (err) {
-        const msg = safeMessage(err?.message ?? err, this.env);
+    const out = { sent: [], still_queued: [], failed: [], uncertain: [], unreadable: [], unrecorded: [], save_errors: [], auth_error: null };
+    const { entries, unreadable } = this.scan();
+    out.unreadable = unreadable;
+    const msgOf = (err) => safeMessage(err?.message ?? err, this.env);
+    const isAuth = (err) => err instanceof AlmError && !err.network && err.code === "auth";
+    const trySave = (e) => { try { this.save(e); return true; } catch (err) { out.save_errors.push({ id: e.id, error: errText(err) }); return false; } };
+    const pending = entries.filter((x) => x.status === "pending");
+    if (!pending.length) return out;
+    try { await adapter.authenticate(); } catch (err) {
+      const msg = msgOf(err);
+      if (!(err instanceof AlmError && err.network)) out.auth_error = msg;
+      for (const e of pending) {
+        Object.assign(e, { attempts: (e.attempts ?? 0) + 1, last_attempt_at: now().toISOString(), last_error: msg });
+        trySave(e);
+        out.still_queued.push({ id: e.id, op: e.op, error: msg });
+      }
+      return out;
+    }
+    for (let i = 0; i < pending.length; i++) {
+      const e = pending[i];
+      if (e.in_flight_at) {
+        const msg = `esito ignoto: invio iniziato il ${e.in_flight_at} senza esito registrato — verificare nell'ALM se ${e.op === "defect" ? "il Defect" : "l'import"} esiste; se no, retry-queued --requeue ${e.id}`;
+        Object.assign(e, { status: "uncertain", last_error: msg });
+        trySave(e);
+        out.uncertain.push({ id: e.id, op: e.op, error: msg });
+        continue;
+      }
+      Object.assign(e, { attempts: (e.attempts ?? 0) + 1, last_attempt_at: now().toISOString(), in_flight_at: now().toISOString() });
+      try { this.save(e); } catch (err) {
+        out.save_errors.push({ id: e.id, error: errText(err) });
+        out.still_queued.push({ id: e.id, op: e.op, error: `stato della voce non salvabile (${errText(err)}): invio rimandato, nessun rischio di doppioni` });
+        continue;
+      }
+      let r;
+      try { r = await this.send(adapter, e); } catch (err) {
+        const msg = msgOf(err);
+        delete e.in_flight_at;
         e.last_error = msg;
         if (err instanceof AlmError && err.network) out.still_queued.push({ id: e.id, op: e.op, error: msg });
-        else { e.status = "failed"; out.failed.push({ id: e.id, op: e.op, error: msg }); }
+        else if (isAuth(err)) {
+          out.auth_error = msg;
+          out.still_queued.push({ id: e.id, op: e.op, error: msg });
+          trySave(e);
+          for (const rest of pending.slice(i + 1)) out.still_queued.push({ id: rest.id, op: rest.op, error: `non tentata: autenticazione rifiutata (${msg})` });
+          break;
+        } else { e.status = "failed"; out.failed.push({ id: e.id, op: e.op, error: msg }); }
+        trySave(e);
+        continue;
       }
-      this.save(e);
+      delete e.in_flight_at;
+      Object.assign(e, { status: "sent", key: r.key, sent_at: now().toISOString(), last_error: null });
+      out.sent.push({ id: e.id, op: e.op, key: r.key, created: r.created, ...(r.warnings ? { warnings: r.warnings } : {}) });
+      let saved = false;
+      let lastErr = null;
+      for (let k = 0; k < 2 && !saved; k++) { try { this.save(e); saved = true; } catch (err) { lastErr = err; } }
+      if (!saved) {
+        try { this.saveSentSidecar(e); out.save_errors.push({ id: e.id, error: `voce non riscritta (${errText(lastErr)}): stato sent registrato in ${e.id}${SENT_SUFFIX}` }); }
+        catch (err) { out.unrecorded.push({ id: e.id, op: e.op, key: r.key, error: `stato sent non registrato (${errText(lastErr)}; file a lato: ${errText(err)}): la voce non si reinvierà da sola (uncertain al prossimo giro)` }); }
+      }
     }
     return out;
   }
