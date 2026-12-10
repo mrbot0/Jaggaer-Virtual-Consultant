@@ -31,7 +31,10 @@ scope, struttura, unità per tipo e **affidabilità calcolata** (base per kind �
 interna × corroborazione, `schemas/doc-reliability.yaml`). Il `reliability.score` diventa il peso di base delle sue
 affermazioni; i `known_issues` abbassano localmente le sezioni segnalate. Un documento vecchio non si scarta: entra
 con peso ridotto e chiederà conferma per osservazione. Il profilo lo fa lo script (`scripts/ingest/profile-doc.mjs`,
-dentro `scripts/ingest/ingest.mjs`).
+dentro `scripts/ingest/ingest.mjs`). La lettura dei file (parser, allegati dei .msg, redazione) gira in un pool di
+worker (`--jobs N`); codici DOC, unità, profili e DB restano in ordine, con le stesse uscite della lettura in serie.
+Un file che fa cadere il worker, ne esaurisce la memoria o supera `--doc-timeout` va nel residuo come "lettura
+interrotta" e gli altri proseguono.
 
 ## 2. Parsing per formato (§19.8)
 

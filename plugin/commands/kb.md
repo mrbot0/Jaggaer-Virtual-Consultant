@@ -55,6 +55,9 @@ Non accettare né rifiutare nulla di tua iniziativa. `stats` dà il tasso di acc
 
    Ometti `--scope`/`--genre`/`--kind` se l'utente non li ha dati (`--kind` forza il tipo di documento di §19.7:
    manuale-utente, guida-admin, spec-integrazione, doc-progetto, release-notes, …; altrimenti lo riconosce lo script). Exit 3 = uscita dentro il repository del plugin: rifiutata.
+   La lettura dei file va in parallelo (default core − 1, al più memoria totale / 2 GB − 1; uscite identiche alla
+   lettura in serie): `--jobs 1` se la macchina è carica o la memoria scarseggia (al più N × 2 GB di heap dei worker),
+   `--doc-timeout <secondi>` (default 600) se un file molto grande risulta "lettura interrotta" nel residuo.
 2. Senza `--scope` (cartella di progetto del cliente): `Agent(customer-profiler, opus)` produce il profilo
    (`documentation_inventory`, `epistemic_summary`) e le domande di apertura; formulale all'utente (skill asking-the-user).
 3. Con `--scope`: `Agent(scope-extractor, haiku)` — "cosa dice la fonte" sul piano in `_inbox/<S>/` (≤ 80k token per

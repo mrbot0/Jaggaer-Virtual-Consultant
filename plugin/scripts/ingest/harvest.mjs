@@ -6,8 +6,12 @@
 //   detectFormat(path, head) → { parser, format } | { residue: { class, reason } } | { sidecar: true }
 //   parseFile(path, { id, relPath, buffer?, mtime?, parserOpts?, meta? }) → { doc } | { residue }
 //   expandMsg({ file, rel, buf, embedded?, depth, mtime, idOf, limits, skip?, onChild }) → { error? }: allegati di un .msg
-//   harvest(input, { root, scope = "XSC", customer?, write = true, onFile?, onParsed?, maxFileBytes?, attachLimits? }) → { manifest[], docs[], stats }
-//     onParsed(doc, entry): ogni documento passa subito al chiamante e docs[] resta vuoto (ingest in flusso);
+//   harvest(input, { root, scope = "XSC", customer?, write = true, onFile?, onParsed?, maxFileBytes?, attachLimits?, redaction? }) → { manifest[], docs[], stats }
+//   harvestAsync(input, { ...come harvest, jobs, docTimeoutMs?, workerHeapMb? }) → Promise dello stesso risultato (perf-4,
+//     punto 7: lettura dei file in un pool di worker_threads, accettazione in ordine nel thread principale ⇒ stesse uscite;
+//     worker caduto, oltre il tempo o senza memoria ⇒ quel file è residuo deferred con worker_error, gli altri proseguono)
+//   parseEntry({ file, rel, id, buf, limits?, redactor? }) → esito serializzato di un file (il compito del worker)
+//     onParsed(doc, entry, docR?): ogni documento passa subito al chiamante e docs[] resta vuoto (ingest in flusso);
 //     file illeggibili, oltre maxFileBytes (256 MB) e sottocartelle illeggibili → residuo con motivo (read_error)
 //     manifest[i]: { path, doc_id, format, parser, status: parsed|residue|sidecar, sha256, size, residue?, duplicate_of?, parser_error?, ms }
 //     parser_error: eccezione inattesa del parser (difetto, non formato): il test sul corpus ne esige zero
@@ -41,6 +45,8 @@ import { parseEmail, looksLikeEmail } from "./parse-email.mjs";
 import { parseMsg, msgAttachments, ATTACH_LIMITS } from "./parse-msg.mjs";
 import { parseText, parseCsv, parseHtml, decodeText } from "./parse-text.mjs";
 import { makeUnitRedactor, ingestionProfile, knownCustomers, redactDoc, redactPath } from "./redact.mjs";
+import { secretEnv } from "../chrome/redact.mjs";
+import { createPool, WorkerFailure } from "./pool.mjs";
 
 export class UsageError extends Error { constructor(m) { super(m); this.name = "UsageError"; } }
 
@@ -197,8 +203,13 @@ export function expandMsg({ file, rel, buf, embedded = null, depth = 0, mtime = 
 // leggerlo (un video di 3 GB nella cartella di progetto non va caricato in memoria solo per l'impronta)
 export const MAX_FILE_BYTES = 256 * 1024 * 1024;
 
-// onParsed(doc, entry): ogni documento letto passa alla pipeline appena scritto (docs[] resta vuoto)
-export function harvest(input, { root, scope = "XSC", customer = null, write = true, onFile = null, onParsed = null, maxFileBytes = MAX_FILE_BYTES, attachLimits = null } = {}) {
+const SIDECAR_RE = /\.(ocr\.txt|layout\.json)$/i;
+
+// Stato comune della harvest in serie e di quella con i worker (perf-4, punto 7): stessi controlli, stessa accettazione
+// in ordine (duplicati, manifesto, documento normalizzato, onFile, onParsed), stesso manifesto finale.
+// redaction: { profile, names } della pipeline (ingestFolder la passa: il documento redatto per parsed/ è lo stesso che la
+// pipeline riusa, nessuna seconda redazione); senza, quella del livello del workspace.
+function harvestState(input, { root, scope = "XSC", customer = null, write = true, onFile = null, onParsed = null, maxFileBytes = MAX_FILE_BYTES, attachLimits = null, redaction = null } = {}) {
   if (!existsSync(input) || !statSync(input).isDirectory()) throw new UsageError(`cartella di input assente: ${input}`);
   if (!SCOPES.has(scope)) throw new UsageError(`scope sconosciuto: ${scope}`);
   if (root && write) assertOutsidePlugin(root);   // giro 1 (M14)
@@ -207,7 +218,8 @@ export function harvest(input, { root, scope = "XSC", customer = null, write = t
   if (write && paths) { ensureWorkspace(paths); mkdirSync(outDir, { recursive: true }); }
   // correzione mirata finale (T3): il documento normalizzato su disco (ingresso di scope-extractor) solo redatto, con le
   // regole delle unità (strict per il livello S); il documento restituito resta intero (la pipeline lo redige da sé)
-  const redactor = paths ? makeUnitRedactor({ profile: ingestionProfile({ level: paths.level, customer: paths.customer }), names: knownCustomers(paths.root).filter((c) => c !== paths.customer) }) : null;
+  const cfg = paths ? (redaction ?? { profile: ingestionProfile({ level: paths.level, customer: paths.customer }), names: knownCustomers(paths.root).filter((c) => c !== paths.customer) }) : null;
+  const redactor = cfg ? makeUnitRedactor({ profile: cfg.profile, names: cfg.names }) : null;
   const manifest = [];
   const docs = [];
   const seen = new Map();
@@ -216,12 +228,13 @@ export function harvest(input, { root, scope = "XSC", customer = null, write = t
   const idOf = (rel) => docIdFor(rel, redactor ? { redact: (s) => redactPath(redactor, s) } : {});
   const skip = (entry, t0) => { entry.ms = Date.now() - t0; residue.push(entry.residue); manifest.push(entry); if (onFile) onFile(entry); };
   // due file vuoti non sono «lo stesso contenuto»; i sidecar non sono mai duplicati
-  const isDup = (rel, hash, size) => !!(size && hash && seen.has(hash) && !/\.(ocr\.txt|layout\.json)$/i.test(rel));
+  const isDup = (rel, hash, size) => !!(size && hash && seen.has(hash) && !SIDECAR_RE.test(rel));
   // perf-4: l'esito di un file o di un allegato entra nel manifesto (duplicato per impronta, sidecar, residuo, documento
-  // letto); r = null solo per un duplicato non letto. Restituisce il documento da passare alla pipeline.
+  // letto); r = null solo per un duplicato non letto. Un esito dai worker porta il documento e il documento redatto come
+  // testo JSON (docJson, docRJson: lo stesso testo che si scriverebbe qui). Restituisce { doc, docR } per la pipeline.
   const settle = (entry, r, t0, over = null) => {
     const rel = entry.path;
-    let doc = null;
+    let out = null;
     if (over) Object.assign(entry, { status: "residue", format: null, parser: null, residue: residueEntry({ ...over, file: rel }) });
     else if (isDup(rel, entry.sha256, entry.size)) {
       Object.assign(entry, { status: "residue", format: null, parser: null, duplicate_of: seen.get(entry.sha256), residue: residueEntry({ class: "duplicate", reason: `stesso contenuto di ${seen.get(entry.sha256)}`, file: rel }) });
@@ -229,29 +242,34 @@ export function harvest(input, { root, scope = "XSC", customer = null, write = t
     else if (r.residue) Object.assign(entry, { status: "residue", format: r.format ?? null, parser: r.parser ?? null, residue: residueEntry({ ...r.residue, file: rel }), ...(r.parser_error ? { parser_error: true } : {}) });
     else {
       seen.set(entry.sha256, rel);
-      Object.assign(entry, { status: "parsed", format: r.format, parser: r.parser, sections: r.doc.sections.length, warnings: r.doc.warnings ?? [], scanned: r.doc.scanned ?? false });
-      doc = r.doc;
+      const doc = r.doc ?? JSON.parse(r.docJson);
+      Object.assign(entry, { status: "parsed", format: r.format, parser: r.parser, sections: doc.sections.length, warnings: doc.warnings ?? [], scanned: doc.scanned ?? false });
+      let docR = null;
+      const redacted = () => (docR ??= r.docRJson != null ? JSON.parse(r.docRJson) : redactDoc(doc, redactor));
       // un documento normalizzato non scrivibile (stringa JSON oltre il limite di V8, disco) non ferma la cartella: resta
       // in memoria per la pipeline, con l'avviso nel manifesto
       if (write && outDir) {
-        try { writeFileSync(join(outDir, `${entry.doc_id}.json`), JSON.stringify(redactDoc(r.doc, redactor))); }
+        try { writeFileSync(join(outDir, `${entry.doc_id}.json`), r.docRJson ?? JSON.stringify(redacted())); }
         catch (e) { entry.warnings = [...entry.warnings, `documento normalizzato non scritto in parsed/ (${e?.code ?? e?.message ?? e})`]; entry.parsed_written = false; }
       }
+      out = { doc, docR: redactor && onParsed ? redacted() : null };
     }
     if (entry.sha256 && !seen.has(entry.sha256) && entry.status !== "sidecar") seen.set(entry.sha256, rel);
     entry.ms = Date.now() - t0;
     if (entry.residue) residue.push(entry.residue);
     manifest.push(entry);
     if (onFile) onFile(entry);
-    return doc;
+    return out;
   };
   // 18/11/2026: con onParsed il documento passa subito alla pipeline e non resta in memoria (ENEL: 855 MB di documenti
   // normalizzati, oltre 2 GB di heap a metà harvest; una cartella più grande finiva in «heap out of memory» senza riepilogo)
-  const emit = (doc, entry) => { if (!doc) return; if (onParsed) onParsed(doc, entry); else docs.push(doc); };
-  for (const file of walkFiles(input, (dir, e) => {
+  const emit = (res, entry) => { if (!res) return; if (onParsed) onParsed(res.doc, entry, res.docR); else docs.push(res.doc); };
+  const dirError = (dir, e) => {
     const rel = relative(input, dir).replace(/\\/g, "/");
     skip({ path: `${rel}/`, doc_id: null, sha256: null, size: null, status: "residue", format: null, parser: null, read_error: true, residue: residueEntry({ class: "deferred", reason: `cartella illeggibile (${e?.code ?? e?.message ?? e}): i suoi file non sono stati letti`, file: `${rel}/` }) }, Date.now());
-  })) {
+  };
+  // lettura e impronta di un file: { file, rel, id, t0, buf, entry } oppure { t0, done: voce di residuo già pronta }
+  const prepare = (file) => {
     const rel = relative(input, file).replace(/\\/g, "/");
     const t0 = Date.now();
     const id = idOf(rel);
@@ -261,47 +279,175 @@ export function harvest(input, { root, scope = "XSC", customer = null, write = t
     let buf;
     try {
       const size = statSync(file).size;
-      if (size > maxFileBytes) { skip({ path: rel, doc_id: id, sha256: null, size, status: "residue", format: null, parser: null, residue: residueEntry({ class: "unsupported", reason: `file di ${Math.round(size / 1048576)} MB oltre il limite di ${Math.round(maxFileBytes / 1048576)} MB: dividerlo o esportarne la parte da ingerire`, file: rel }) }, t0); continue; }
+      if (size > maxFileBytes) return { t0, done: { path: rel, doc_id: id, sha256: null, size, status: "residue", format: null, parser: null, residue: residueEntry({ class: "unsupported", reason: `file di ${Math.round(size / 1048576)} MB oltre il limite di ${Math.round(maxFileBytes / 1048576)} MB: dividerlo o esportarne la parte da ingerire`, file: rel }) } };
       buf = readFileSync(file);
     } catch (e) {
-      skip({ path: rel, doc_id: id, sha256: null, size: null, status: "residue", format: null, parser: null, read_error: true, residue: residueEntry({ class: "deferred", reason: `file illeggibile (${e?.code ?? e?.message ?? e}): chiuso da un altro programma, non scaricato dal cloud o senza permessi; rilanciare quando è accessibile`, file: rel }) }, t0);
-      continue;
+      return { t0, done: { path: rel, doc_id: id, sha256: null, size: null, status: "residue", format: null, parser: null, read_error: true, residue: residueEntry({ class: "deferred", reason: `file illeggibile (${e?.code ?? e?.message ?? e}): chiuso da un altro programma, non scaricato dal cloud o senza permessi; rilanciare quando è accessibile`, file: rel }) } };
     }
     const hash = `sha256:${createHash("sha256").update(buf).digest("hex")}`;
-    const entry = { path: rel, doc_id: id, sha256: hash, size: buf.length };
-    const r = isDup(rel, hash, buf.length) ? null : parseFile(file, { id, relPath: rel, buffer: buf });
+    return { file, rel, id, t0, buf, entry: { path: rel, doc_id: id, sha256: hash, size: buf.length } };
+  };
+  // la lettura in serie di un file preparato (anche il ripiego dei worker): parser, poi gli allegati di un .msg letto,
+  // uno alla volta subito dopo il padre (in memoria un figlio per volta)
+  const acceptSync = (p) => {
+    const { file, rel, id, t0, buf, entry } = p;
+    const r = isDup(rel, entry.sha256, buf.length) ? null : parseFile(file, { id, relPath: rel, buffer: buf });
     emit(settle(entry, r, t0), entry);
-    // perf-4 (punto 8b): gli allegati di un .msg letto seguono il padre, uno alla volta (in memoria un figlio per volta)
     if (entry.status === "parsed" && entry.format === "msg") {
       let mtime = null;
       try { mtime = statSync(file).mtime; } catch { /* sparito dopo la lettura */ }
       const x = expandMsg({ file, rel, buf, depth: 0, mtime, idOf, limits, skip: (c) => isDup(c.rel, c.sha256, c.size), onChild: (c, cr) => {
-        const ce = { path: c.rel, doc_id: c.id, sha256: c.sha256, size: c.size, parent: c.parent, depth: c.depth, attachment: c.attachment };
+        const ce = childEntry(c);
         emit(settle(ce, cr, Date.now() - c.ms, c.residue ?? null), ce);
         return ce.status === "parsed" ? ce : null;
       } });
       if (x.error) entry.warnings = [...(entry.warnings ?? []), x.error];
     }
-  }
-  const stats = {
-    files: manifest.length,
-    parsed: manifest.filter((m) => m.status === "parsed").length,
-    residue: manifest.filter((m) => m.status === "residue").length,
-    sidecars: manifest.filter((m) => m.status === "sidecar").length,
-    by_format: manifest.reduce((a, m) => { const k = m.format ?? (extname(m.path).toLowerCase() || "(senza estensione)"); a[k] = (a[k] ?? 0) + 1; return a; }, {}),
   };
-  if (write && outDir) {
-    // su disco solo i nomi di file redatti (manifesto e residuo); il manifesto in memoria resta grezzo: ingest.mjs ne
-    // ricava l'identità del documento (doc_key, §19.16)
-    const rp = (s) => redactPath(redactor, s);
-    const rr = (x) => (x ? { ...x, reason: rp(x.reason), ...(x.file ? { file: rp(x.file) } : {}) } : x);
-    const files = manifest.map((m) => ({ ...m, path: rp(m.path), ...(m.parent ? { parent: rp(m.parent) } : {}), ...(m.attachment ? { attachment: { ...m.attachment, name: rp(m.attachment.name) } } : {}),
-      ...(m.duplicate_of ? { duplicate_of: rp(m.duplicate_of) } : {}), ...(m.residue ? { residue: rr(m.residue) } : {}) }));
-    writeFileSync(join(outDir, "_manifest.json"), JSON.stringify({ input: rp(basename(input)), scope, customer: customer ?? "STD", harvested_at: new Date().toISOString(), stats, files }, null, 1));
-    if (residue.length) writeResidue(paths.inboxRoot, scope, "_harvest", residue.map(rr));
-  }
-  return { manifest, docs, stats, outDir };
+  const finish = () => {
+    const stats = {
+      files: manifest.length,
+      parsed: manifest.filter((m) => m.status === "parsed").length,
+      residue: manifest.filter((m) => m.status === "residue").length,
+      sidecars: manifest.filter((m) => m.status === "sidecar").length,
+      by_format: manifest.reduce((a, m) => { const k = m.format ?? (extname(m.path).toLowerCase() || "(senza estensione)"); a[k] = (a[k] ?? 0) + 1; return a; }, {}),
+    };
+    if (write && outDir) {
+      // su disco solo i nomi di file redatti (manifesto e residuo); il manifesto in memoria resta grezzo: ingest.mjs ne
+      // ricava l'identità del documento (doc_key, §19.16)
+      const rp = (s) => redactPath(redactor, s);
+      const rr = (x) => (x ? { ...x, reason: rp(x.reason), ...(x.file ? { file: rp(x.file) } : {}) } : x);
+      const files = manifest.map((m) => ({ ...m, path: rp(m.path), ...(m.parent ? { parent: rp(m.parent) } : {}), ...(m.attachment ? { attachment: { ...m.attachment, name: rp(m.attachment.name) } } : {}),
+        ...(m.duplicate_of ? { duplicate_of: rp(m.duplicate_of) } : {}), ...(m.residue ? { residue: rr(m.residue) } : {}) }));
+      writeFileSync(join(outDir, "_manifest.json"), JSON.stringify({ input: rp(basename(input)), scope, customer: customer ?? "STD", harvested_at: new Date().toISOString(), stats, files }, null, 1));
+      if (residue.length) writeResidue(paths.inboxRoot, scope, "_harvest", residue.map(rr));
+    }
+    return { manifest, docs, stats, outDir };
+  };
+  return { cfg, limits, isDup, skip, settle, emit, dirError, prepare, acceptSync, finish };
 }
+
+const childEntry = (c) => ({ path: c.rel, doc_id: c.id, sha256: c.sha256, size: c.size, parent: c.parent, depth: c.depth, attachment: c.attachment });
+
+// onParsed(doc, entry, docR): ogni documento letto passa alla pipeline appena scritto (docs[] resta vuoto); docR è il
+// documento redatto già calcolato per parsed/ (con la redazione della pipeline: ingestDoc lo riusa)
+export function harvest(input, opts = {}) {
+  const h = harvestState(input, opts);
+  for (const file of walkFiles(input, h.dirError)) {
+    const p = h.prepare(file);
+    if (p.done) h.skip(p.done, p.t0);
+    else h.acceptSync(p);
+  }
+  return h.finish();
+}
+
+// perf-4 (punto 7): la lettura di un file nel worker — parser, allegati di un .msg (tutti: duplicati e sottoalberi da
+// scartare li decide l'accettazione in ordine nel thread principale, con lo stesso esito della lettura in serie),
+// documento e documento redatto come testo JSON. Se un documento non è serializzabile (stringa oltre il limite di V8)
+// → { fallback }: il thread principale rilegge il file in serie, con l'esito di sempre.
+export function parseEntry({ file, rel, id, buf, limits = ATTACH_LIMITS, redactor = null }) {
+  const idOf = (x) => docIdFor(x, redactor ? { redact: (s) => redactPath(redactor, s) } : {});
+  const pack = (r) => {
+    if (!r) return null;
+    if (r.sidecar) return { sidecar: true };
+    if (r.residue) return { residue: r.residue, parser: r.parser ?? null, format: r.format ?? null, ...(r.parser_error ? { parser_error: true } : {}) };
+    return { parser: r.parser, format: r.format, docJson: JSON.stringify(r.doc), docRJson: redactor ? JSON.stringify(redactDoc(r.doc, redactor)) : null };
+  };
+  try {
+    const top = parseFile(file, { id, relPath: rel, buffer: buf });
+    const out = { top: pack(top), children: [], error: null };
+    if (top.doc && top.format === "msg") {
+      let mtime = null;
+      try { mtime = statSync(file).mtime; } catch { /* sparito dopo la lettura */ }
+      const x = expandMsg({ file, rel, buf, depth: 0, mtime, idOf, limits, onChild: (c, cr) => {
+        const rec = { child: c, r: pack(cr), warnings: [] };
+        out.children.push(rec);
+        return cr?.doc && cr.format === "msg" ? rec : null;   // un .msg figlio espande i suoi allegati; i suoi avvisi in rec
+      } });
+      out.error = x.error ?? null;
+    }
+    return out;
+  } catch (e) {
+    if (e instanceof RangeError) return { fallback: `${e.name}: ${e.message}` };
+    throw e;
+  }
+}
+
+// perf-4 (punto 7): tempo massimo della lettura di un file in un worker (allegati compresi) e tetto dell'heap di ogni
+// worker. Memoria della harvest con i worker ≈ jobs × WORKER_HEAP_MB (al più) + nel thread principale i risultati in
+// attesa dell'accettazione in ordine (al più 2 × jobs file letti: impronta, buffer e documento JSON).
+export const DOC_TIMEOUT_MS = 10 * 60 * 1000;
+export const WORKER_HEAP_MB = 2048;
+
+// harvestAsync: come harvest, con la lettura dei file in un pool di `jobs` worker. Il thread principale percorre la
+// cartella, legge e calcola l'impronta (un file con l'impronta di un file precedente non sidecar è un duplicato certo: non
+// va ai worker), poi accetta gli esiti NELL'ORDINE della cartella con lo stesso codice della lettura in serie: manifesto,
+// parsed/, onFile, onParsed e quindi i codici DOC restano identici. Un worker che cade, esaurisce la memoria
+// (workerHeapMb) o va oltre docTimeoutMs su un file: quel file è residuo deferred con worker_error, il worker è
+// sostituito e gli altri proseguono. _fault: solo per i test (guasti simulati nel worker).
+export async function harvestAsync(input, { jobs = 2, docTimeoutMs = DOC_TIMEOUT_MS, workerHeapMb = WORKER_HEAP_MB, _fault = null, ...opts } = {}) {
+  const h = harvestState(input, opts);
+  const pool = createPool({ url: new URL("./harvest-worker.mjs", import.meta.url), size: jobs, heapMb: workerHeapMb, timeoutMs: docTimeoutMs,
+    workerData: { redaction: h.cfg, secrets: h.cfg ? secretEnv(process.env) : {}, limits: h.limits, fault: _fault } });
+  const pending = [];
+  const firstHash = new Set();
+  const window = Math.max(2, jobs * 2);
+  let inflight = 0, walked = false;
+  const walker = walkFiles(input, (dir, e) => pending.push({ kind: "dir", dir, e }));
+  const fill = () => {
+    while (!walked && inflight < window) {
+      const n = walker.next();
+      if (n.done) { walked = true; break; }
+      const p = h.prepare(n.value);
+      if (p.done) { pending.push({ kind: "skip", p }); continue; }
+      const sure = p.buf.length > 0 && !SIDECAR_RE.test(p.rel) && firstHash.has(p.entry.sha256);
+      if (!SIDECAR_RE.test(p.rel)) firstHash.add(p.entry.sha256);
+      const item = { kind: "file", p };
+      if (!sure) {
+        inflight++;
+        item.out = pool.run({ file: p.file, rel: p.rel, id: p.id, buf: p.buf }).then((res) => ({ res }), (err) => ({ err }));
+      }
+      pending.push(item);
+    }
+  };
+  try {
+    fill();
+    while (pending.length) {
+      const item = pending[0];
+      const out = item.out ? await item.out : null;
+      pending.shift();
+      if (item.out) inflight--;
+      if (item.kind === "dir") h.dirError(item.dir, item.e);
+      else if (item.kind === "skip") h.skip(item.p.done, item.p.t0);
+      else if (!out || out.res?.fallback) h.acceptSync(item.p);
+      else if (out.err) {
+        const e = out.err;
+        item.p.entry.worker_error = true;
+        h.settle(item.p.entry, null, item.p.t0, { class: "deferred", reason: `lettura interrotta: ${e instanceof WorkerFailure ? e.message : `${e?.name ?? "Error"}: ${e?.message ?? e}`}; il file è stato saltato e gli altri proseguono: rilanciare l'ingestione su questo file${e?.kind === "timeout" ? " con un --doc-timeout maggiore" : e?.kind === "oom" ? " con meno --jobs" : ""}` });
+      } else acceptResult(h, item.p, out.res);
+      fill();
+    }
+  } finally { await pool.close(); }
+  return h.finish();
+}
+
+// esito di un worker accettato in ordine: il file, poi i figli di un .msg tenuto (un figlio il cui padre non è stato
+// tenuto — duplicato, residuo — si scarta con il suo sottoalbero, come nella lettura in serie)
+function acceptResult(h, p, res) {
+  const { entry, t0 } = p;
+  h.emit(h.settle(entry, res.top, t0), entry);
+  const kept = new Set(entry.status === "parsed" && entry.format === "msg" ? [entry.path] : []);
+  for (const { child: c, r, warnings } of res.children) {
+    if (!kept.has(c.parent)) continue;
+    const ce = childEntry(c);
+    h.emit(h.settle(ce, r, Date.now() - c.ms, c.residue ?? null), ce);
+    if (ce.status !== "parsed") continue;
+    if (warnings.length) ce.warnings = [...(ce.warnings ?? []), ...warnings];
+    if (ce.format === "msg") kept.add(ce.path);
+  }
+  if (res.error && kept.has(entry.path)) entry.warnings = [...(entry.warnings ?? []), res.error];
+}
+
 
 const HELP = `uso: node scripts/ingest/harvest.mjs --input <cartella> --root <workspace> [--scope XSC] [--customer ACME] [--dry-run] [--json] [--help]
 
