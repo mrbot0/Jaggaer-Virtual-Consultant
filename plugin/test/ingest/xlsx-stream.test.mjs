@@ -141,6 +141,16 @@ test("campione che non rientra nei tetti: la lettura termina sempre (testa tropp
   assert.ok(b.warnings.some((w) => /solo le prime 9/.test(w)), JSON.stringify(b.warnings));
 });
 
+test("riga incompleta oltre il tetto (senza chiusura o enorme): residuo tracciato invece di crescere fino all'intera voce", () => {
+  const cells = Array.from({ length: 40000 }, (_, i) => `<c r="${colName(i % 16000)}1"><v>${i}</v></c>`).join("");
+  const xml = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">${cells}</sheetData></worksheet>`;
+  assert.throws(() => parseXlsx(xlsx(xml), { id: "r", limits: { maxPendingBytes: 256 * 1024, streamChunkBytes: 16384 } }),
+    (e) => e instanceof ParseError && e.residue === "unsupported" && /riga/.test(e.reason ?? e.message) && /oltre/.test(e.reason ?? e.message));
+  // sotto il tetto la stessa riga (chiusa) si legge come prima
+  const ok = parseXlsx(xlsx(xml.replace("</sheetData>", "</row></sheetData>")), { id: "r", limits: { streamChunkBytes: 16384 } });
+  assert.equal(ok.sections[0].tables[0].headers.length, 16000);
+});
+
 test("lettura a flusso di una voce: stesse difese della lettura intera (rapporto, dimensione dichiarata falsa, dati corrotti) senza far cadere il processo", () => {
   const data = Buffer.from("<a>" + "x".repeat(300000) + "</a>");
   const z = openZip(makeZip([{ name: "a.xml", data }]));

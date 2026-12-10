@@ -60,7 +60,7 @@ const SI_RE = new RegExp(`<${NS}si\\b[^>]*?(?:\\/>|>([\\s\\S]*?)<\\/${NS}si>)`, 
 const T_RE = new RegExp(`<${NS}t\\b[^>]*?(?:\\/>|>([\\s\\S]*?)<\\/${NS}t>)`, "g");
 const RPH_RE = new RegExp(`<${NS}rPh\\b[\\s\\S]*?<\\/${NS}rPh>`, "g");
 const SHEETDATA_RE = new RegExp(`<${NS}sheetData\\b[^>]*?(\\/?)>`);
-const SHEETDATA_END_RE = new RegExp(`<\\/${NS}sheetData>`);
+const SHEETDATA_END_RE = new RegExp(`<\\/${NS}sheetData>`, "g");   // globale: si cerca da lastIndex (solo il testo nuovo)
 const ATTR_RE = /(?:^|\s)([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const stripTags = (s) => decodeEntities(s.replace(/<[^>]*>/g, ""));
 function attrsOf(s) {
@@ -132,8 +132,12 @@ function sheetTargets(zip) {
 // sheetData (colonne, celle unite, convalide) resta in memoria per il DOM, entro questo tetto. maxFullEntryBytes: il tetto
 // di righe vale solo per i fogli con la voce oltre questa dimensione (il vecchio limite della voce ZIP, 64 MB): quelli
 // entro, che si leggevano già interi, restano interi e identici (oltre maxCells: campione invece del residuo).
-export const LIMITS = Object.freeze({ maxCells: 5000000, maxColumns: 16384, maxRows: 20000, headRows: 10000, maxFullEntryBytes: 64 * 1024 * 1024, streamChunkBytes: 1024 * 1024, maxPrePostBytes: 64 * 1024 * 1024 });
+// maxPendingBytes (revisione perf-4): un elemento incompleto in attesa della chiusura nella lettura a flusso (una riga di
+// sheetData, una stringa condivisa) non supera questa dimensione in caratteri; oltre, il file va al residuo.
+export const LIMITS = Object.freeze({ maxCells: 5000000, maxColumns: 16384, maxRows: 20000, headRows: 10000, maxFullEntryBytes: 64 * 1024 * 1024, streamChunkBytes: 1024 * 1024, maxPrePostBytes: 64 * 1024 * 1024,
+  maxPendingBytes: 16 * 1024 * 1024 });
 const cellsError = (n, max) => new ParseError(`foglio oltre ${max} celle (${n})`, { residue: "unsupported" });
+const sizeLabel = (n) => (n >= 1048576 ? `${Math.round(n / 1048576)} MB` : `${Math.round(n / 1024)} KB`);
 
 const HAS_VALUE_RE = new RegExp(`<${NS}v\\b[^>]*>(?!<)|<${NS}is\\b`);
 const unslice = (s) => (s.length > 12 ? (s + " ").slice(0, -1) : s);
@@ -257,8 +261,15 @@ function readSheet(zip, path, strings, limits = LIMITS) {
       buf = rest;
     } else if (state === 1) buf += s;
     else { keepPost(s); continue; }
-    const em = buf.includes("sheetData>") ? SHEETDATA_END_RE.exec(buf) : null;   // indexOf prima della RegExp: pezzo per pezzo costa
-    if (em) { scanRows(buf.slice(0, em.index)); keepPost(buf.slice(em.index + em[0].length)); buf = ""; state = 2; } else buf = scanRows(buf);
+    // revisione perf-4: la chiusura di sheetData si cerca solo nel testo nuovo (più 1 KB per un tag spezzato fra due pezzi),
+    // non in tutto buf a ogni pezzo; la riga incompleta che resta in buf ha un tetto (maxPendingBytes): una riga senza
+    // chiusura o enorme cresceva fino all'intera voce, riscandita da capo a ogni pezzo (tempo quadratico)
+    SHEETDATA_END_RE.lastIndex = Math.max(0, buf.length - s.length - 1024);
+    const em = SHEETDATA_END_RE.exec(buf);
+    if (em) { scanRows(buf.slice(0, em.index)); keepPost(buf.slice(em.index + em[0].length)); buf = ""; state = 2; } else {
+      buf = scanRows(buf);
+      if (buf.length > limits.maxPendingBytes) throw new ParseError(`riga del foglio oltre ${sizeLabel(limits.maxPendingBytes)} senza chiusura (riga enorme o XML troncato): foglio non letto`, { residue: "unsupported" });
+    }
   }
   if (state === 1) scanRows(buf);   // sheetData senza chiusura: le righe fino alla fine, come prima
   const root = parseXml(pre + post);
