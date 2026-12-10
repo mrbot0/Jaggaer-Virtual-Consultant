@@ -69,6 +69,9 @@ export function readCfb(buf, limits = LIMITS) {
   const streams = new Map();
   for (const e of entries.filter((x) => x.type === 2)) {
     let data;
+    // perf-4 (allegati dei .msg): con limits.skipOversized uno stream oltre il tetto non rifiuta il file intero, resta
+    // fuori (data null) e finisce in `oversized` (percorso → byte): l'allegato diventa un residuo con motivo
+    if (limits.skipOversized && e.size > limits.maxStreamBytes) { e.data = null; e.oversized = true; continue; }
     if (e.size < cutoff) data = Buffer.concat(chain(e.start, miniFat, mss).map((s) => miniStream.subarray(s * mss, (s + 1) * mss)));
     else data = readChain(e.start);
     e.data = data.subarray(0, e.size);
@@ -78,6 +81,7 @@ export function readCfb(buf, limits = LIMITS) {
   // allegato e destinatario (__properties_version1.0, __substg1.0_3707001F…). `paths`: percorso completo
   // («__attach_version1.0_#00000000/__substg1.0_3707001F») dall'albero rosso-nero della directory, con guardia ai cicli.
   const paths = new Map();
+  const oversized = new Map();
   const visited = new Set();
   const walk = (sid, prefix, depth) => {
     const stack = [sid];
@@ -88,12 +92,12 @@ export function readCfb(buf, limits = LIMITS) {
       const e = bySid[s];
       stack.push(e.right, e.left);
       const p = prefix ? `${prefix}/${e.name}` : e.name;
-      if (e.type === 2) paths.set(p, e.data);
+      if (e.type === 2) { if (e.oversized) oversized.set(p, e.size); else paths.set(p, e.data); }
       else if (e.type === 1 && depth < 32) walk(e.child, p, depth + 1);
     }
   };
   if (root) { visited.add(bySid.indexOf(root)); walk(root.child, "", 0); }
-  return { streams, paths };
+  return { streams, paths, oversized };
 }
 
 function* records(buf, from = 0) {

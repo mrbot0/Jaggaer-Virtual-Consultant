@@ -115,7 +115,7 @@ export function ingestDoc(ctx, doc, entry) {
   };
 }
 
-export function ingestFolder(input, { root, scope = "XSC", customer = null, origin = null, genre = null, kind = null, currentRelease = null, onDoc = null, today = new Date().toISOString().slice(0, 10) } = {}) {
+export function ingestFolder(input, { root, scope = "XSC", customer = null, origin = null, genre = null, kind = null, currentRelease = null, onDoc = null, attachLimits = null, today = new Date().toISOString().slice(0, 10) } = {}) {
   if (!root) throw new UsageError("richiesta la radice del workspace di conoscenza (--root)");
   assertOutsidePlugin(root);   // giro 1 (M14): mai nel repository del plugin
   if (!SCOPES.has(scope)) throw new UsageError(`scope sconosciuto: ${scope}`);
@@ -137,7 +137,7 @@ export function ingestFolder(input, { root, scope = "XSC", customer = null, orig
     // 18/11/2026 (ciclo di bug fixing): ogni documento passa alla pipeline appena letto (harvest onParsed) invece di tenere
     // in memoria tutta la cartella fino alla fine della harvest (ENEL: oltre 2 GB di heap a metà harvest); stesso ordine e
     // stessi errori per documento, che non fermano gli altri
-    const h = harvest(input, { root, scope, customer, onParsed: (doc, entry) => {
+    const h = harvest(input, { root, scope, customer, attachLimits, onParsed: (doc, entry) => {
       try {
         const r = ingestDoc(ctx, doc, entry);
         docs.push(r);

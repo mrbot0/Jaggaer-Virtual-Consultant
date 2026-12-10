@@ -406,6 +406,10 @@
             "type": "integer"
           },
           "description": "pagine di sole immagini ancora senza testo (residuo deferred per pagina)"
+        },
+        "parent": {
+          "type": "string",
+          "description": "allegato di un .msg (perf-4): percorso relativo del messaggio che lo contiene"
         }
       }
     }

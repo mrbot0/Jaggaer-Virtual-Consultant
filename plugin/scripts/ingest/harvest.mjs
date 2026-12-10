@@ -4,13 +4,17 @@
 // sconosciuti sono ELENCATI (residuo unsupported con motivo), mai indovinati.
 //
 //   detectFormat(path, head) → { parser, format } | { residue: { class, reason } } | { sidecar: true }
-//   parseFile(path, { id, relPath }) → { doc } | { residue }
-//   harvest(input, { root, scope = "XSC", customer?, write = true, onFile?, onParsed?, maxFileBytes? }) → { manifest[], docs[], stats }
+//   parseFile(path, { id, relPath, buffer?, mtime?, parserOpts?, meta? }) → { doc } | { residue }
+//   expandMsg({ file, rel, buf, embedded?, depth, mtime, idOf, limits, skip?, onChild }) → { error? }: allegati di un .msg
+//   harvest(input, { root, scope = "XSC", customer?, write = true, onFile?, onParsed?, maxFileBytes?, attachLimits? }) → { manifest[], docs[], stats }
 //     onParsed(doc, entry): ogni documento passa subito al chiamante e docs[] resta vuoto (ingest in flusso);
 //     file illeggibili, oltre maxFileBytes (256 MB) e sottocartelle illeggibili → residuo con motivo (read_error)
 //     manifest[i]: { path, doc_id, format, parser, status: parsed|residue|sidecar, sha256, size, residue?, duplicate_of?, parser_error?, ms }
 //     parser_error: eccezione inattesa del parser (difetto, non formato): il test sul corpus ne esige zero
 //     i file con lo stesso sha256 di un file già visto → residuo duplicate (duplicate_of)
+//     perf-4 (punto 8b): gli allegati di un .msg (file e messaggi incorporati) sono documenti figli subito dopo il padre:
+//     path «<padre>/<allegato>», parent, depth (1 = allegato del file), attachment { index, name, method }; stessi parser,
+//     stessi duplicati per impronta, tetti attachLimits (ATTACH_LIMITS di parse-msg) e fallimenti come residuo con motivo
 // CLI: node scripts/ingest/harvest.mjs --input <cartella> --root <workspace> [--scope XSC] [--customer ACME] [--dry-run] [--json]
 import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, relative, extname, basename } from "node:path";
@@ -34,7 +38,7 @@ import { parseConfigExport } from "./parse-config-export.mjs";
 import { parseScreenshot, imageInfo } from "./parse-screenshots.mjs";
 import { parseTranscript, looksLikeTranscript } from "./parse-transcript.mjs";
 import { parseEmail, looksLikeEmail } from "./parse-email.mjs";
-import { parseMsg } from "./parse-msg.mjs";
+import { parseMsg, msgAttachments, ATTACH_LIMITS } from "./parse-msg.mjs";
 import { parseText, parseCsv, parseHtml, decodeText } from "./parse-text.mjs";
 import { makeUnitRedactor, ingestionProfile, knownCustomers, redactDoc, redactPath } from "./redact.mjs";
 
@@ -104,7 +108,9 @@ export function detectFormat(path, head) {
   return { residue: { class: "unsupported", reason: `formato non riconosciuto (${ext})` } };
 }
 
-export function parseFile(path, { id, relPath, buffer = null }) {
+// perf-4 (punto 8b): per un allegato il percorso non esiste su disco: mtime (del .msg padre), parserOpts (embedded per un
+// messaggio incorporato, letto dal buffer del padre) e meta (dimensione, impronta e padre dell'allegato) arrivano dal chiamante
+export function parseFile(path, { id, relPath, buffer = null, mtime, parserOpts = null, meta = null }) {
   const buf = buffer ?? readFileSync(path);
   const det = detectFormat(path, buf.subarray(0, 65536));
   if (det.sidecar) return { sidecar: true };
@@ -113,11 +119,13 @@ export function parseFile(path, { id, relPath, buffer = null }) {
   if (buf.length === 0 && det.residue?.class !== "irrelevant") return { residue: { class: "irrelevant", reason: "file vuoto (0 byte): niente da ingerire" }, format: null };
   if (det.residue) return { residue: det.residue, format: null };
   // giro 1 (M9): data del file come ripiego dichiarato per la data di un export (meta.date_source = "mtime")
-  let mtime = null;
-  try { mtime = statSync(path).mtime; } catch { /* buffer senza file */ }
+  if (mtime === undefined) {
+    mtime = null;
+    try { mtime = statSync(path).mtime; } catch { /* buffer senza file */ }
+  }
   try {
-    const doc = PARSERS[det.parser](buf, { id, source: relPath, path, mtime });
-    doc.meta = { ...(doc.meta ?? {}), source: relPath, size: buf.length, sha256: doc.meta?.sha256 ?? `sha256:${createHash("sha256").update(buf).digest("hex")}` };
+    const doc = PARSERS[det.parser](buf, { id, source: relPath, path, mtime, ...(parserOpts ?? {}) });
+    doc.meta = { ...(doc.meta ?? {}), source: relPath, size: meta?.size ?? buf.length, sha256: doc.meta?.sha256 ?? meta?.sha256 ?? `sha256:${createHash("sha256").update(buf).digest("hex")}`, ...(meta?.parent ? { parent: meta.parent } : {}) };
     return { doc, parser: det.parser, format: det.format };
   } catch (e) {
     if (e instanceof ParseError) return { residue: { class: e.residue ?? "unsupported", reason: e.reason ?? e.message }, parser: det.parser, format: det.format };
@@ -138,12 +146,59 @@ export function* walkFiles(dir, onError = null, depth = 0) {
   }
 }
 
+// perf-4 (punto 8b): allegati di un .msg come documenti figli, in ordine di storage, letti dagli stessi parser. Funzione
+// senza scritture: onChild(child, r) li riceve uno alla volta e restituisce la voce del manifesto se il figlio è un
+// documento letto e tenuto (un .msg tenuto espande a sua volta i suoi allegati: messaggio incorporato o .msg allegato),
+// altrimenti null; skip(child) = true evita di leggere un allegato che sarà comunque un duplicato (stesso esito).
+//   child: { rel, id, parent, depth, attachment: { index, name, method }, size, sha256, residue?, ms }
+//   tetti (limits, default ATTACH_LIMITS): profondità, numero di allegati per messaggio, byte per allegato, byte di
+//   allegati per messaggio (contati in ordine sugli allegati estratti, indipendenti dai duplicati)
+export function expandMsg({ file, rel, buf, embedded = null, depth = 0, mtime = null, idOf, limits = ATTACH_LIMITS, skip = null, onChild }) {
+  let list;
+  try { list = msgAttachments(buf, { embedded }); } catch (e) { return { error: `allegati del messaggio non letti (${e?.reason ?? e?.message ?? e})` }; }
+  const used = new Set();
+  const mb = (n) => Math.round(n / 1048576);
+  let total = 0;
+  for (const a of list) {
+    let name = a.name;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = a.name.replace(/(\.[^.]*)?$/, (ext) => `~${n}${ext}`);
+    used.add(name.toLowerCase());
+    const crel = `${rel}/${name}`, cfile = `${file}/${name}`, cdepth = depth + 1;
+    const t0 = Date.now();
+    const child = { rel: crel, id: idOf(crel), parent: rel, depth: cdepth, attachment: { index: a.index, name: a.name, method: a.method }, size: a.size, sha256: a.sha256 };
+    if (cdepth > limits.maxDepth) child.residue = { class: "deferred", reason: `allegato a profondità ${cdepth}, oltre il limite di ${limits.maxDepth} livelli di messaggi annidati: estrarlo e ingerirlo a parte` };
+    else if (a.index >= limits.maxAttachments) child.residue = { class: "deferred", reason: `allegato n. ${a.index + 1}, oltre il limite di ${limits.maxAttachments} allegati per messaggio: estrarlo e ingerirlo a parte` };
+    else if (a.problem) child.residue = { class: "unsupported", reason: a.problem };
+    else if (a.kind === "file" && a.size > limits.maxBytes) child.residue = { class: "unsupported", reason: `allegato di ${mb(a.size)} MB oltre il limite di ${mb(limits.maxBytes)} MB per allegato: estrarlo e ingerirlo a parte` };
+    else if (a.kind === "file" && total + a.size > limits.maxTotalBytes) child.residue = { class: "deferred", reason: `allegati del messaggio oltre il limite complessivo di ${mb(limits.maxTotalBytes)} MB: estrarre questo e ingerirlo a parte` };
+    let r = null;
+    if (!child.residue) {
+      if (a.kind === "file") total += a.size;
+      if (!skip?.(child)) {
+        const meta = { size: a.size, sha256: a.sha256, parent: rel };
+        r = a.kind === "message"
+          ? parseFile(cfile, { id: child.id, relPath: crel, buffer: buf, mtime, parserOpts: { embedded: a.embedded }, meta })
+          : parseFile(cfile, { id: child.id, relPath: crel, buffer: a.data, mtime, meta });
+      }
+    }
+    child.ms = Date.now() - t0;
+    const data = a.kind === "message" ? buf : a.data;
+    a.data = null;
+    const entry = onChild(child, r);
+    if (entry && r?.doc && r.format === "msg") {
+      const sub = expandMsg({ file: cfile, rel: crel, buf: data, embedded: a.kind === "message" ? a.embedded : null, depth: cdepth, mtime, idOf, limits, skip, onChild });
+      if (sub.error) entry.warnings = [...(entry.warnings ?? []), sub.error];
+    }
+  }
+  return {};
+}
+
 // 18/11/2026: tetto per file, come quelli dei parser (zip: 256 MB in totale; pdf: 256 MB di flussi): oltre, residuo senza
 // leggerlo (un video di 3 GB nella cartella di progetto non va caricato in memoria solo per l'impronta)
 export const MAX_FILE_BYTES = 256 * 1024 * 1024;
 
 // onParsed(doc, entry): ogni documento letto passa alla pipeline appena scritto (docs[] resta vuoto)
-export function harvest(input, { root, scope = "XSC", customer = null, write = true, onFile = null, onParsed = null, maxFileBytes = MAX_FILE_BYTES } = {}) {
+export function harvest(input, { root, scope = "XSC", customer = null, write = true, onFile = null, onParsed = null, maxFileBytes = MAX_FILE_BYTES, attachLimits = null } = {}) {
   if (!existsSync(input) || !statSync(input).isDirectory()) throw new UsageError(`cartella di input assente: ${input}`);
   if (!SCOPES.has(scope)) throw new UsageError(`scope sconosciuto: ${scope}`);
   if (root && write) assertOutsidePlugin(root);   // giro 1 (M14)
@@ -157,15 +212,49 @@ export function harvest(input, { root, scope = "XSC", customer = null, write = t
   const docs = [];
   const seen = new Map();
   const residue = [];
-  let parsedDoc = null;
+  const limits = { ...ATTACH_LIMITS, ...(attachLimits ?? {}) };
+  const idOf = (rel) => docIdFor(rel, redactor ? { redact: (s) => redactPath(redactor, s) } : {});
   const skip = (entry, t0) => { entry.ms = Date.now() - t0; residue.push(entry.residue); manifest.push(entry); if (onFile) onFile(entry); };
+  // due file vuoti non sono «lo stesso contenuto»; i sidecar non sono mai duplicati
+  const isDup = (rel, hash, size) => !!(size && hash && seen.has(hash) && !/\.(ocr\.txt|layout\.json)$/i.test(rel));
+  // perf-4: l'esito di un file o di un allegato entra nel manifesto (duplicato per impronta, sidecar, residuo, documento
+  // letto); r = null solo per un duplicato non letto. Restituisce il documento da passare alla pipeline.
+  const settle = (entry, r, t0, over = null) => {
+    const rel = entry.path;
+    let doc = null;
+    if (over) Object.assign(entry, { status: "residue", format: null, parser: null, residue: residueEntry({ ...over, file: rel }) });
+    else if (isDup(rel, entry.sha256, entry.size)) {
+      Object.assign(entry, { status: "residue", format: null, parser: null, duplicate_of: seen.get(entry.sha256), residue: residueEntry({ class: "duplicate", reason: `stesso contenuto di ${seen.get(entry.sha256)}`, file: rel }) });
+    } else if (r.sidecar) Object.assign(entry, { status: "sidecar", format: null, parser: null });
+    else if (r.residue) Object.assign(entry, { status: "residue", format: r.format ?? null, parser: r.parser ?? null, residue: residueEntry({ ...r.residue, file: rel }), ...(r.parser_error ? { parser_error: true } : {}) });
+    else {
+      seen.set(entry.sha256, rel);
+      Object.assign(entry, { status: "parsed", format: r.format, parser: r.parser, sections: r.doc.sections.length, warnings: r.doc.warnings ?? [], scanned: r.doc.scanned ?? false });
+      doc = r.doc;
+      // un documento normalizzato non scrivibile (stringa JSON oltre il limite di V8, disco) non ferma la cartella: resta
+      // in memoria per la pipeline, con l'avviso nel manifesto
+      if (write && outDir) {
+        try { writeFileSync(join(outDir, `${entry.doc_id}.json`), JSON.stringify(redactDoc(r.doc, redactor))); }
+        catch (e) { entry.warnings = [...entry.warnings, `documento normalizzato non scritto in parsed/ (${e?.code ?? e?.message ?? e})`]; entry.parsed_written = false; }
+      }
+    }
+    if (entry.sha256 && !seen.has(entry.sha256) && entry.status !== "sidecar") seen.set(entry.sha256, rel);
+    entry.ms = Date.now() - t0;
+    if (entry.residue) residue.push(entry.residue);
+    manifest.push(entry);
+    if (onFile) onFile(entry);
+    return doc;
+  };
+  // 18/11/2026: con onParsed il documento passa subito alla pipeline e non resta in memoria (ENEL: 855 MB di documenti
+  // normalizzati, oltre 2 GB di heap a metà harvest; una cartella più grande finiva in «heap out of memory» senza riepilogo)
+  const emit = (doc, entry) => { if (!doc) return; if (onParsed) onParsed(doc, entry); else docs.push(doc); };
   for (const file of walkFiles(input, (dir, e) => {
     const rel = relative(input, dir).replace(/\\/g, "/");
     skip({ path: `${rel}/`, doc_id: null, sha256: null, size: null, status: "residue", format: null, parser: null, read_error: true, residue: residueEntry({ class: "deferred", reason: `cartella illeggibile (${e?.code ?? e?.message ?? e}): i suoi file non sono stati letti`, file: `${rel}/` }) }, Date.now());
   })) {
     const rel = relative(input, file).replace(/\\/g, "/");
     const t0 = Date.now();
-    const id = docIdFor(rel, redactor ? { redact: (s) => redactPath(redactor, s) } : {});
+    const id = idOf(rel);
     // 18/11/2026 (ciclo di bug fixing): un file illeggibile (aperto in esclusiva, segnaposto del cloud non scaricato, permessi,
     // sparito durante la lettura) o enorme fermava l'intera harvest con exit 2 (readFileSync fuori da ogni try; oltre 2 GB
     // ERR_FS_FILE_TOO_LARGE): ora è un residuo tracciato e la cartella prosegue
@@ -180,32 +269,19 @@ export function harvest(input, { root, scope = "XSC", customer = null, write = t
     }
     const hash = `sha256:${createHash("sha256").update(buf).digest("hex")}`;
     const entry = { path: rel, doc_id: id, sha256: hash, size: buf.length };
-    if (buf.length && seen.has(hash) && !/\.(ocr\.txt|layout\.json)$/i.test(file)) {   // due file vuoti non sono «lo stesso contenuto»
-      Object.assign(entry, { status: "residue", format: null, parser: null, duplicate_of: seen.get(hash), residue: residueEntry({ class: "duplicate", reason: `stesso contenuto di ${seen.get(hash)}`, file: rel }) });
-    } else {
-      const r = parseFile(file, { id, relPath: rel, buffer: buf });
-      if (r.sidecar) Object.assign(entry, { status: "sidecar", format: null, parser: null });
-      else if (r.residue) Object.assign(entry, { status: "residue", format: r.format ?? null, parser: r.parser ?? null, residue: residueEntry({ ...r.residue, file: rel }), ...(r.parser_error ? { parser_error: true } : {}) });
-      else {
-        seen.set(hash, rel);
-        Object.assign(entry, { status: "parsed", format: r.format, parser: r.parser, sections: r.doc.sections.length, warnings: r.doc.warnings ?? [], scanned: r.doc.scanned ?? false });
-        if (onParsed) parsedDoc = r.doc; else docs.push(r.doc);
-        // un documento normalizzato non scrivibile (stringa JSON oltre il limite di V8, disco) non ferma la cartella: resta
-        // in memoria per la pipeline, con l'avviso nel manifesto
-        if (write && outDir) {
-          try { writeFileSync(join(outDir, `${id}.json`), JSON.stringify(redactDoc(r.doc, redactor))); }
-          catch (e) { entry.warnings = [...entry.warnings, `documento normalizzato non scritto in parsed/ (${e?.code ?? e?.message ?? e})`]; entry.parsed_written = false; }
-        }
-      }
-      if (!seen.has(hash) && entry.status !== "sidecar") seen.set(hash, rel);
+    const r = isDup(rel, hash, buf.length) ? null : parseFile(file, { id, relPath: rel, buffer: buf });
+    emit(settle(entry, r, t0), entry);
+    // perf-4 (punto 8b): gli allegati di un .msg letto seguono il padre, uno alla volta (in memoria un figlio per volta)
+    if (entry.status === "parsed" && entry.format === "msg") {
+      let mtime = null;
+      try { mtime = statSync(file).mtime; } catch { /* sparito dopo la lettura */ }
+      const x = expandMsg({ file, rel, buf, depth: 0, mtime, idOf, limits, skip: (c) => isDup(c.rel, c.sha256, c.size), onChild: (c, cr) => {
+        const ce = { path: c.rel, doc_id: c.id, sha256: c.sha256, size: c.size, parent: c.parent, depth: c.depth, attachment: c.attachment };
+        emit(settle(ce, cr, Date.now() - c.ms, c.residue ?? null), ce);
+        return ce.status === "parsed" ? ce : null;
+      } });
+      if (x.error) entry.warnings = [...(entry.warnings ?? []), x.error];
     }
-    entry.ms = Date.now() - t0;
-    if (entry.residue) residue.push(entry.residue);
-    manifest.push(entry);
-    if (onFile) onFile(entry);
-    // 18/11/2026: con onParsed il documento passa subito alla pipeline e non resta in memoria (ENEL: 855 MB di documenti
-    // normalizzati, oltre 2 GB di heap a metà harvest; una cartella più grande finiva in «heap out of memory» senza riepilogo)
-    if (parsedDoc) { const d = parsedDoc; parsedDoc = null; onParsed(d, entry); }
   }
   const stats = {
     files: manifest.length,
@@ -219,7 +295,8 @@ export function harvest(input, { root, scope = "XSC", customer = null, write = t
     // ricava l'identità del documento (doc_key, §19.16)
     const rp = (s) => redactPath(redactor, s);
     const rr = (x) => (x ? { ...x, reason: rp(x.reason), ...(x.file ? { file: rp(x.file) } : {}) } : x);
-    const files = manifest.map((m) => ({ ...m, path: rp(m.path), ...(m.duplicate_of ? { duplicate_of: rp(m.duplicate_of) } : {}), ...(m.residue ? { residue: rr(m.residue) } : {}) }));
+    const files = manifest.map((m) => ({ ...m, path: rp(m.path), ...(m.parent ? { parent: rp(m.parent) } : {}), ...(m.attachment ? { attachment: { ...m.attachment, name: rp(m.attachment.name) } } : {}),
+      ...(m.duplicate_of ? { duplicate_of: rp(m.duplicate_of) } : {}), ...(m.residue ? { residue: rr(m.residue) } : {}) }));
     writeFileSync(join(outDir, "_manifest.json"), JSON.stringify({ input: rp(basename(input)), scope, customer: customer ?? "STD", harvested_at: new Date().toISOString(), stats, files }, null, 1));
     if (residue.length) writeResidue(paths.inboxRoot, scope, "_harvest", residue.map(rr));
   }
