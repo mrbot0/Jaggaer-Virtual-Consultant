@@ -136,7 +136,7 @@ Compila il template di caricamento (voce TPL del cliente) con le righe del file 
 per colonna) e scrive l'xlsx in customers/<C>/runs/<RUN>/import/. Ogni riga è controllata prima (obbligatori, valori
 d'elenco, numeri, colonne inesistenti): con errori non si scrive nulla. Un file già esistente non si riscrive.
 
-Exit code: 0 scritto · 1 uso · 2 sistema · 3 righe invalide.`;
+Exit code: 0 scritto · 1 uso · 2 sistema · 3 righe invalide, cliente diverso dalla sessione o sessione illeggibile.`;
 
 export async function main(argv, env = process.env) {
   const { opts } = parseArgs(argv);
@@ -149,9 +149,10 @@ export async function main(argv, env = process.env) {
     if (!SCOPES.has(scope)) return fail(asJson, 1, `scope non valido: ${opts.scope}`);
     const bad = confineInputs(opts, ["data"], { env, max: DATA_FILE_MAX });
     if (bad) return fail(asJson, 1, bad);
-    const { resolveSessionId, loadSession } = await import("../admin/session.mjs");
+    const { resolveSessionId, sessionForIsolation } = await import("../admin/session.mjs");
     let session = null;
-    try { const sid = resolveSessionId({ workspace: ws, arg: opts.session, env }); session = sid ? loadSession(ws, sid).session : null; } catch { session = null; }
+    // perf-2: sessione risolta ma illeggibile ⇒ rifiuto (exit 3), non «nessun cliente» (fail-closed, §46.4)
+    try { session = sessionForIsolation(ws, resolveSessionId({ workspace: ws, arg: opts.session, env })).session ?? null; } catch (e) { return fail(asJson, 3, e.message); }
     const customer = opts.customer ?? session?.customer;
     if (!customer) return fail(asJson, 1, "nessun cliente: --customer <C> o una sessione attiva");
     if (session?.customer && customer !== session.customer) return fail(asJson, 3, `--customer ${customer} diverso dal cliente della sessione (${session.customer})`);

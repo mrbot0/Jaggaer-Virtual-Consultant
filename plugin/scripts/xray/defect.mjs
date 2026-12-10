@@ -111,7 +111,10 @@ export async function buildDefect(ws, { customer, config, finding }) {
   const plan = (() => { try { return JSON.parse(readFileSync(join(ws, "customers", customer, "runs", run, "cases", caseId, "plan.json"), "utf8")); } catch { return null; } })();
   if (!plan) warnings.push(`plan.json del caso assente: passi per riprodurre non disponibili`);
   // evidenze strict: il sink xray di DT-009 per il caso; con evidence[] del finding, solo quelle (se strict)
-  const sel = selectEvidence(ws, { customer, run, xrayCap: config.attachments_cap ?? 5 }).cases[caseId]?.xray ?? [];
+  const selection = selectEvidence(ws, { customer, run, xrayCap: config.attachments_cap ?? 5 });
+  // perf-2: file del run illeggibili (piani, checkpoint, metadati EVD) ⇒ evidenze forse mancanti: lo si dice nel Defect
+  for (const e of selection.errors ?? []) warnings.push(`evidenze forse incomplete: ${e.error}`);
+  const sel = selection.cases[caseId]?.xray ?? [];
   const wanted = Array.isArray(finding.evidence) && finding.evidence.length ? finding.evidence : null;
   const chosen = wanted ? sel.filter((e) => wanted.includes(e.id)) : sel;
   if (wanted) for (const id of wanted.filter((w) => !sel.some((e) => e.id === w))) warnings.push(`evidenza ${id} esclusa: non pubblicabile con profilo strict (o fuori dal tetto) — resta nel dossier`);

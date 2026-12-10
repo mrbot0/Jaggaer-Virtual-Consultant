@@ -62,6 +62,8 @@ export function buildDesk(ws, { customer, release, runs, desk = null }) {
   const warnings = [];
   for (const run of runs) {
     const sel = selectEvidence(ws, { customer, run });
+    // perf-2: file del run illeggibili ⇒ evidenze forse mancanti dal desk: segnalate, non in silenzio
+    for (const e of sel.errors ?? []) warnings.push(`${run}: ${e.error} (${e.file})`);
     for (const [caseId, c] of Object.entries(sel.cases)) {
       const dir = join(relDir, safe(c.scope), safe(caseId));
       mkdirSync(dir, { recursive: true });

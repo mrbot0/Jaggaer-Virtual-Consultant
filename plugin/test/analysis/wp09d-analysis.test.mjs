@@ -66,8 +66,15 @@ test("learn tickets → patterns → brief: PAT e PBK con codice dal DB in custo
   assert.match(b.json.brief.text, /Causa radice: Lookup CdC non filtrato per società/);
   assert.equal(validateItem(b.json.brief).ok, true);
   assert.deepEqual(checkBoundary(join(ws, "customers", "ACME")), [], "nessuna violazione del confine");
+  // 10/12/2026 (perf-2): prima qui si chiedeva un PAT nuovo (.0003) a ogni riesecuzione a dati invariati. Era un difetto,
+  // non una regola: i doppioni raddoppiavano le occorrenze di `learn brief` (tickets_total 10 invece di 5) e il suo top dei
+  // pattern, come il BRF duplicato corretto nel ciclo 3. Ora il PAT è uno per firma del sintomo: stessi codici, invariato.
+  // «SEQ dal DB, mai riusato» resta vero per le firme nuove (test/admin/fallimenti-silenziosi-2.test.mjs: PAT.0002).
   const again = cli(LEARN, ["patterns", "--customer", "ACME", "--write", "--json"], { ws });
-  assert.equal(again.json.written[0].pattern, "C.ACME.P2P.PAT.0003", "SEQ dal DB, mai riusato");
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.deepEqual(again.json.written.map((w) => [w.pattern, w.playbook, w.status]), [["C.ACME.P2P.PAT.0001", "C.ACME.P2P.PBK.0001", "invariato"], ["C.ACME.P2P.PAT.0002", "C.ACME.P2P.PBK.0002", "invariato"]]);
+  const b2 = cli(LEARN, ["brief", "--customer", "ACME", "--scope", "P2P", "--json"], { ws });
+  assert.equal(b2.json.brief.tickets_total, 5, "nessuna occorrenza contata due volte");
 });
 
 test("confine: validate-boundary rifiuta un PAT che cita un test NRT; lo scrittore del dominio analitico lo rifiuta prima di scrivere", () => {

@@ -39,7 +39,13 @@ test("learn brief dopo nuovi pattern: aggiorna lo stesso BRF (revisione 2, valid
   const ws = seeded();
   const a = cli(LEARN, ["brief", "--customer", "ACME", "--scope", "P2P", "--json"], { ws });
   assert.equal(a.json.status, "creato");
-  // nuovi pattern dello scope (una seconda importazione)
+  // nuovi pattern dello scope (una seconda importazione). perf-2: rieseguire patterns sugli stessi ticket non crea più PAT
+  // doppioni (upsert per firma), quindi la seconda importazione porta ticket nuovi con un sintomo nuovo.
+  const f2 = join(ws, "tickets-2.csv");
+  writeFileSync(f2, [readFileSync(join(GOLDEN, "tickets.csv"), "utf8").split(/\r?\n/)[0],
+    "INC-2001;Fattura bloccata per differenza di prezzo;;Invoice;INV-PR-03;Prezzo ordine diverso dal prezzo fattura;Tolleranza non configurata;Configurare la tolleranza;Chiuso;Mario Rossi;Paolo Neri;P2P",
+    "INC-2002;Fattura bloccata per differenza di prezzo;;Invoice;INV-PR-03;Prezzo ordine diverso dal prezzo fattura;Tolleranza non configurata;Configurare la tolleranza;Chiuso;Luca Verdi;Paolo Neri;P2P", ""].join("\n"));
+  assert.equal(cli(LEARN, ["tickets", f2, "--customer", "ACME", "--write", "--json"], { ws, env: { JVC_PSEUDO_SALT: SALT } }).status, 0);
   assert.equal(cli(LEARN, ["patterns", "--customer", "ACME", "--write", "--json"], { ws }).status, 0);
   const b = cli(LEARN, ["brief", "--customer", "ACME", "--scope", "P2P", "--json"], { ws });
   assert.equal(b.status, 0, b.stdout + b.stderr);

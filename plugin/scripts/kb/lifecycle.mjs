@@ -253,10 +253,11 @@ async function sessionOf(ws, opts, env) {
   return resolveSessionId({ workspace: ws, arg: opts.session, env });
 }
 
+// perf-2: sessione risolta ma illeggibile ⇒ SessionIsolationError (exit 3), non «nessun cliente» (fail-closed, §46.4)
 async function sessionCustomer(ws, sid) {
   if (!sid) return null;
-  const { loadSession } = await import("../admin/session.mjs");
-  try { return loadSession(ws, sid).session?.customer ?? null; } catch { return null; }
+  const { sessionForIsolation } = await import("../admin/session.mjs");
+  return sessionForIsolation(ws, sid).session?.customer ?? null;
 }
 
 export const HELP_PROMOTE = `uso: kb promote <codice> --customer <C> [--to product --approval <token>] [--session <id>] [--workspace <dir>] [--json]
@@ -271,7 +272,7 @@ export const HELP_DEPRECATE = `uso: kb deprecate <codice> --superseded-by <codic
 
 F12 deprecato + superseded_by nel file (§49.4: resta leggibile; nessuna cancellazione).
 
-Exit code: 0 ok · 1 errore d'uso o di dati · 2 errore di sistema.`;
+Exit code: 0 ok · 1 errore d'uso o di dati · 2 errore di sistema · 3 rifiutato (cliente diverso dalla sessione o sessione illeggibile).`;
 
 export async function main(cmd, argv, env = process.env) {
   const { opts, positional } = parseArgs(argv);
@@ -293,6 +294,7 @@ export async function main(cmd, argv, env = process.env) {
   } catch (err) {
     if (err instanceof LifecycleError) return fail(asJson, err.code, err.message);
     if (err instanceof PseudonymError) return fail(asJson, 3, err.message);
+    if (err?.name === "SessionIsolationError") return fail(asJson, 3, err.message);
     return fail(asJson, 2, `errore di sistema: ${err?.message ?? err}`);
   }
 }

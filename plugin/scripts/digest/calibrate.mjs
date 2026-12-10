@@ -71,13 +71,19 @@ export function proposeFor(db, tableCode, { filters = {}, tolerance, askOutcomes
   const table = loadTable(tableCode);
   const raw = verifiedDecs(db, tableCode, filters);
   const rows = [];
+  // 10/12/2026 (perf-2, fallimenti silenziosi): le DEC escluse (input di una versione precedente fuori dominio, JSON
+  // illeggibile) restano escluse ma sono contate e riportate in `excluded` (prima: sparivano dal conto senza traccia)
+  const excluded = [];
   for (const r of raw) {
-    const inputs = parse(r.inputs, {});
-    const priors = Object.fromEntries(parse(r.priors, []).filter((p) => p && p.name).map((p) => [p.name, p.value]));
-    try { evaluate(table, inputs, { priors }); rows.push({ ...r, inputs, priors }); } catch { /* input di una versione precedente fuori dominio: esclusa */ }
+    const inputs = parse(r.inputs, null);
+    const priorsList = parse(r.priors, []);
+    if (!inputs || typeof inputs !== "object") { excluded.push({ code: r.code, reason: "inputs illeggibili" }); continue; }
+    const priors = Object.fromEntries((Array.isArray(priorsList) ? priorsList : []).filter((p) => p && p.name).map((p) => [p.name, p.value]));
+    try { evaluate(table, inputs, { priors }); rows.push({ ...r, inputs, priors }); } catch (e) { excluded.push({ code: r.code, reason: `fuori dal dominio della tabella v${table.version ?? 1}: ${String(e?.message ?? e).split("\n")[0].slice(0, 120)}` }); }
   }
+  const ex = excluded.length ? { excluded } : {};
   const n = rows.length;
-  if (n < minDecs) return { skipped: { table: tableCode, n, reason: `< ${minDecs} DEC con esito verificato` } };
+  if (n < minDecs) return { skipped: { table: tableCode, n, reason: `< ${minDecs} DEC con esito verificato`, ...ex } };
   const ask = new Set(askOutcomes);
   const tol = tolerance ?? Math.max(1, Math.ceil(0.10 * n));
   const before = round6(rows.reduce((a, r) => a + WEIGHT[r.result], 0));
@@ -99,14 +105,14 @@ export function proposeFor(db, tableCode, { filters = {}, tolerance, askOutcomes
       if (!best || lexLess(key, best.key)) best = { key, boundary: b, to, delta, ...s };
     }
   }
-  if (!best) return { skipped: { table: tableCode, n, reason: `nessuna soglia riduce le smentite (${before}) entro la tolleranza di ${tol} domande in più su DEC confermate` } };
+  if (!best) return { skipped: { table: tableCode, n, reason: `nessuna soglia riduce le smentite (${before}) entro la tolleranza di ${tol} domande in più su DEC confermate`, ...ex } };
   return {
     proposal: {
       table: tableCode, from_version: table.version, to_version: table.version + 1,
       change: { boundary: best.boundary, from: best.boundary, to: best.to, delta: round6(best.delta) },
       supporting_decs: best.changed, smentite_before: before, smentite_after: best.smentite_after,
       unnecessary_asks: best.unnecessary_asks, added_asks: best.added_asks, n, tolerance: tol,
-      filters: Object.fromEntries(Object.entries(filters).filter(([, v]) => v)),
+      filters: Object.fromEntries(Object.entries(filters).filter(([, v]) => v)), ...ex,
     },
   };
 }
@@ -146,18 +152,23 @@ export function calibrate(db, { table, customer, shape, cluster, outDir = DEFAUL
     where o.result in ('confermata','smentita','parziale') and d.table_code is not null order by d.table_code`).all().map((r) => r.t);
   const proposals = [];
   const skipped = [];
+  // 10/12/2026 (perf-2, fallimenti silenziosi): una tabella che non si carica (DT tolta dal pacchetto, file rotto) o la
+  // cui proposta non si scrive non ferma le altre (prima: eccezione, nessuna proposta per nessuna tabella): va in errors
+  const errors = [];
   for (const t of tables) {
-    const r = proposeFor(db, t, { filters: f, tolerance, askOutcomes });
-    if (r.skipped) { skipped.push(r.skipped); continue; }
-    const file = join(outDir, `${t}.v${r.proposal.to_version}.proposal.yaml`);
-    if (existsSync(file)) { proposals.push({ ...r.proposal, file, exists: true }); continue; }
-    mkdirSync(outDir, { recursive: true });
-    const doc = { ...r.proposal, proposed_at: at, status: "da-approvare",
-      note: "proposta di calibrazione (§12.5): un umano approva; la tabella cambia solo con nuova version e motivazione" };
-    writeFileSync(file, YAML.stringify(doc));
-    proposals.push({ ...r.proposal, file, exists: false });
+    try {
+      const r = proposeFor(db, t, { filters: f, tolerance, askOutcomes });
+      if (r.skipped) { skipped.push(r.skipped); continue; }
+      const file = join(outDir, `${t}.v${r.proposal.to_version}.proposal.yaml`);
+      if (existsSync(file)) { proposals.push({ ...r.proposal, file, exists: true }); continue; }
+      mkdirSync(outDir, { recursive: true });
+      const doc = { ...r.proposal, proposed_at: at, status: "da-approvare",
+        note: "proposta di calibrazione (§12.5): un umano approva; la tabella cambia solo con nuova version e motivazione" };
+      writeFileSync(file, YAML.stringify(doc));
+      proposals.push({ ...r.proposal, file, exists: false });
+    } catch (e) { errors.push({ table: t, error: String(e?.message ?? e).split("\n")[0].slice(0, 200) }); }
   }
-  return { proposals, skipped };
+  return { proposals, skipped, errors };
 }
 
 export const HELP = `uso: learn calibrate --propose --db <knowledge.db> [--table DT-0nn] [--customer ACME] [--shape <forma>]
@@ -167,9 +178,10 @@ Calibrazione (§12.5, §17.4): per ogni DT con ≥ ${MIN_DECS} DEC verificate ce
 banda (±0.10, passo 0.01) che minimizza le smentite senza aggiungere più di --tolerance domande su DEC
 confermate (default max(1, 10% delle DEC)); scrive <out-dir>/DT-0nn.v<N+1>.proposal.yaml (default
 decision-tables/proposals/), mai la tabella. Brier e sovraconfidenza per (agente, DT, mese): effetti elencati,
-non applicati.
+non applicati. DEC escluse (fuori dominio) contate in excluded; una tabella in errore non ferma le altre (errors).
 
-Exit code: 0 ok · 1 errore utente (argomenti, DB assente, --propose mancante) · 2 errore di sistema.`;
+Exit code: 0 ok · 1 errore utente (argomenti, DB assente, --propose mancante) · 2 errore di sistema o tabelle in errore
+(ok:false, partial:true).`;
 
 export function run(argv) {
   const { opts } = parseArgs(argv, { flags: ["propose"] });
@@ -183,8 +195,9 @@ export function run(argv) {
     const r = calibrate(db, { table: opts.table, customer: opts.customer, shape: opts.shape, cluster: opts.cluster,
       outDir: opts["out-dir"] ?? DEFAULT_OUT_DIR, tolerance: opts.tolerance !== undefined ? Number(opts.tolerance) : undefined });
     const out = { ...r, confidence: confidenceCalibration(db, { table: opts.table, customer: opts.customer }) };
-    console.log(JSON.stringify(asJson ? { ok: true, ...out } : out));
-    return 0;
+    for (const e of r.errors) console.error(`learn calibrate: ${e.table}: ${e.error}`);
+    console.log(JSON.stringify(asJson ? { ok: !r.errors.length, ...(r.errors.length ? { partial: true } : {}), ...out } : out));
+    return r.errors.length ? 2 : 0;
   } catch (e) { return fail(asJson, 2, `errore di sistema: ${e.message ?? e}`); } finally { db.close(); }
 }
 

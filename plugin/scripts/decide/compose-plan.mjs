@@ -250,7 +250,7 @@ pagina di import dà la mancanza "tpl-no-page" (reimparalo con --page). Un TPL d
 --istantanea (export dei dati attuali nel run, stesso RUN di --out): compensazioni restore; senza, mancanza "config-snapshot".
 Se manca qualcosa non scrive nessun piano ed elenca le mancanze. Il piano va poi approvato e attivato come sempre.
 
-Exit code: 0 piano scritto · 1 uso · 2 sistema · 3 mancanze.`;
+Exit code: 0 piano scritto · 1 uso · 2 sistema · 3 mancanze, cliente diverso dalla sessione o sessione illeggibile.`;
 
 export async function main(argv, env = process.env) {
   const { opts } = parseArgs(argv);
@@ -282,9 +282,10 @@ export async function main(argv, env = process.env) {
     }
     const bad = opts.data ? confineInputs(opts, ["data"], { env }) : null;
     if (bad) return fail(asJson, 1, bad);
-    const { resolveSessionId, loadSession } = await import("../admin/session.mjs");
+    const { resolveSessionId, sessionForIsolation } = await import("../admin/session.mjs");
     let session = null;
-    try { const sid = resolveSessionId({ workspace: ws, arg: opts.session, env }); session = sid ? loadSession(ws, sid).session : null; } catch { session = null; }
+    // perf-2: sessione risolta ma illeggibile ⇒ rifiuto (exit 3), non «nessun cliente» (fail-closed, §46.4)
+    try { session = sessionForIsolation(ws, resolveSessionId({ workspace: ws, arg: opts.session, env })).session ?? null; } catch (e) { return fail(asJson, 3, e.message); }
     const customer = opts.customer ?? session?.customer;
     if (!customer) return fail(asJson, 1, "nessun cliente: --customer <C> o una sessione attiva");
     if (session?.customer && customer !== session.customer) return fail(asJson, 3, `--customer ${customer} diverso dal cliente della sessione (${session.customer})`);

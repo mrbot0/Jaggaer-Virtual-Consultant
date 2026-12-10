@@ -329,23 +329,31 @@ export function lessonSurpriseCount(ctx, fm, text = "") {
   return list.filter((s) => !s?.task || tasks.has(s.task)).length;
 }
 
+// 10/12/2026 (perf-2, fallimenti silenziosi): una lezione che non si legge o la cui validazione va in errore non ferma il
+// lotto (prima: eccezione alla prima, nessuna delle successive validata): diventa una voce { code, status: "error",
+// error } dei risultati e le altre proseguono; la CLI esce 2 con ok:false, partial:true e l'errore su stderr.
+const errLine = (e) => String(e?.message ?? e).split("\n")[0].slice(0, 200);
 export function validateLessons(db, root, { session, at = new Date().toISOString(), by = "lesson-validator" } = {}) {
   const dir = join(root, "lessons");
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => /^L\..*\.LSN\.\d{4}(\.v\d+)?\.md$/.test(f)).sort() : [];
-  const parsed = files.map((f) => ({ file: join(dir, f), lesson: parseLesson(readFileSync(join(dir, f), "utf8")) }));
+  const failed = [];
+  const parsed = [];
+  for (const f of files) {
+    try { parsed.push({ file: join(dir, f), lesson: parseLesson(readFileSync(join(dir, f), "utf8")) }); } catch (e) { failed.push({ code: f.replace(/\.md$/, ""), status: "error", error: `lezione illeggibile: ${errLine(e)}` }); }
+  }
   const validated = parsed.filter((p) => p.lesson.frontmatter?.status === "validated").map((p) => p.lesson);
   const kbExists = kbExistsFromDb(db, root);
   const effectsStmt = db.prepare("select effects from decision_context where decision_code=?");
   // effetti ignoti (NULL: dt-eval senza --effects) contano come effetti: serve l'esito atteso.
   const hasEffects = (dec) => effectsStmt.get(dec)?.effects !== 0;
   const release = (() => { try { return JSON.parse(db.prepare("select value from meta where key='releases'").get()?.value ?? "[]").at(-1) ?? null; } catch { return null; } })();
-  const results = [];
-  for (const p of parsed) {
+  const results = [...failed];
+  const validateOne = (p) => {
     const fm = p.lesson.frontmatter;
-    if (!fm || (fm.status ?? "proposed") !== "proposed") continue;
+    if (!fm || (fm.status ?? "proposed") !== "proposed") return null;
     const ctx = resolveLessonSession(root, fm.session, { customer: parseCode(fm.id ?? fm.code ?? "")?.customer });
     // --session SES…: vale anche la lezione che cita il sid (o il sid con un commento) di quella sessione
-    if (session && fm.session !== session && !(ctx.sid && (ctx.session_code === session || ctx.sid === session))) continue;
+    if (session && fm.session !== session && !(ctx.sid && (ctx.session_code === session || ctx.sid === session))) return null;
     // 19/11/2026 (ciclo 5, segnalazione del coordinatore): `code:` al posto di `id:` (AVVA L.AVVA.ANL.LSN.0001/0002) finiva
     // nella tabella lessons con il PERCORSO del file come codice. `code` vale come `id` (la validazione prosegue e, se la
     // forma è sbagliata, lo dice); senza nessuno dei due vale il codice del nome del file, mai il percorso.
@@ -390,7 +398,15 @@ export function validateLessons(db, root, { session, at = new Date().toISOString
       }
       writeFileSync(p.file, serializeLesson(newFm, p.lesson.body));
     })();
-    results.push({ code: lessonCode, status: r.status, reason: r.reason, inert: r.inert, merged_into: r.merged_into, decision: decCode, ...(warnings.length ? { warnings } : {}) });
+    return { code: lessonCode, status: r.status, reason: r.reason, inert: r.inert, merged_into: r.merged_into, decision: decCode, ...(warnings.length ? { warnings } : {}) };
+  };
+  for (const p of parsed) {
+    try {
+      const r = validateOne(p);
+      if (r) results.push(r);
+    } catch (e) {
+      results.push({ code: p.lesson.frontmatter?.id ?? basename(p.file).replace(/\.md$/, ""), status: "error", error: `validazione non riuscita: ${errLine(e)}` });
+    }
   }
   kbExists.close?.();
   return results;
@@ -402,9 +418,10 @@ Valida le lezioni 'proposed' di <root>/lessons/ con DT-004 (§21.2): forma, §7,
 fondatezza (sorprese e ipotesi rifiutate della sessione: <root>/.sessions/<sid>/ il cui session.json ha
 session_id o session_code uguale alla sessione della lezione; non trovata o illeggibile → rejected), portabilità,
 novità, azionabilità. Aggiorna lo stato nel frontmatter e nel DB, scrive la DEC di DT-004 e, per le
-validate, registra gli esiti attesi (learn outcomes li verificherà).
+validate, registra gli esiti attesi (learn outcomes li verificherà). Una lezione illeggibile o in errore non ferma le
+altre: è nei risultati con status error (ok:false, partial:true, exit 2).
 
-Exit code: 0 ok · 1 errore utente (argomenti, DB assente) · 2 errore di sistema.`;
+Exit code: 0 ok · 1 errore utente (argomenti, DB assente) · 2 errore di sistema o lotto parziale.`;
 
 export function run(argv) {
   const { opts } = parseArgs(argv);
@@ -416,8 +433,10 @@ export function run(argv) {
   try { db = openDb(opts.db, { createIfMissing: false }); } catch (e) { return fail(asJson, 1, String(e.message ?? e)); }
   try {
     const results = validateLessons(db, opts.root, { session: opts.session });
-    console.log(JSON.stringify(asJson ? { ok: true, results } : results));
-    return 0;
+    const errors = results.filter((r) => r.status === "error");
+    for (const e of errors) console.error(`learn validate: ${e.code}: ${e.error}`);
+    console.log(JSON.stringify(asJson ? { ok: !errors.length, ...(errors.length ? { partial: true } : {}), results } : results));
+    return errors.length ? 2 : 0;
   } catch (e) { return fail(asJson, 2, `errore di sistema: ${e.message ?? e}`); } finally { db.close(); }
 }
 

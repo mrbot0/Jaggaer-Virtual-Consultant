@@ -204,9 +204,20 @@ const dedupePending = (cur, add) => {
 // gli script del plugin scrivono: .jvc/** e runs/*/checkpoints/** sono protetti in scrittura da guard-config-scope).
 // Scelta: HMAC invece di una catena di sha, perché una catena la ricalcola chiunque possa scrivere i file; la firma
 // no, e lega il checkpoint al piano (plan_sha256) e al passo. Firma assente o sbagliata ⇒ il checkpoint non conta.
+// 10/12/2026 (perf-2, fallimenti silenziosi): la chiave si crea SOLO se il file non esiste. Prima un file illeggibile
+// (anche per un errore transitorio, EBUSY/EPERM da antivirus) o malformato veniva sovrascritto con una chiave nuova: tutti
+// i checkpoint firmati diventavano invalidi in silenzio. Ora: errore di sistema con il motivo, file intatto (fail-closed).
 export function checkpointKey(ws) {
   const f = join(ws, ".jvc", "checkpoint.key");
-  try { const k = readFileSync(f, "utf8").trim(); if (/^[0-9a-f]{64}$/.test(k)) return k; } catch { /* assente: si crea */ }
+  let text = null;
+  try { text = readFileSync(f, "utf8"); } catch (err) {
+    if (err?.code !== "ENOENT") throw new StepCheckError(2, `.jvc/checkpoint.key illeggibile (${err?.code ?? err?.message ?? err}): non la rigenero, i checkpoint firmati diventerebbero invalidi — riprovare; se il file è perso, toglierlo (i checkpoint dei run in corso non conteranno più)`);
+  }
+  if (text != null) {
+    const k = text.trim();
+    if (/^[0-9a-f]{64}$/.test(k)) return k;
+    throw new StepCheckError(2, ".jvc/checkpoint.key malformata (attesi 64 caratteri esadecimali): non la sovrascrivo — ripristinarla; se è persa, toglierla (i checkpoint dei run in corso non conteranno più)");
+  }
   mkdirSync(join(ws, ".jvc"), { recursive: true });
   const k = randomBytes(32).toString("hex");
   writeFileAtomic(f, `${k}\n`);
@@ -457,10 +468,27 @@ export async function check(opts) {
     updateSessionFile(sFile, (x) => { mutate(x); x.active_plan = null; });
     res.plan_status = finish ? "stopped" : "completed";
     // runs/<RUN>/result.yaml (K6.8): verde = piano completato senza sorprese; lo conta compile-plan (≥ 3 verdi)
-    const cps = readdirSync(cpDir).filter((f) => /^\d+\.json$/.test(f)).map((f) => { try { return JSON.parse(readFileSync(join(cpDir, f), "utf8")); } catch { return null; } }).filter((c) => c?.plan_id === plan.plan_id && verifyCheckpoint(checkpointKey(ws), c));
-    const status = finish ? "stopped" : cps.every((c) => c.status === "ok" || c.status === "novelty") ? "green" : "yellow";
+    // 10/12/2026 (perf-2, fallimenti silenziosi): un checkpoint di un passo del piano illeggibile, o di questo piano con la
+    // firma non valida, non sparisce dal conto: il run non è verde (prima: scartato, e il resto poteva dare green, che
+    // compile-plan e la promozione contano). L'elenco va in result.yaml (checkpoint_errors) e su stderr.
+    const key = checkpointKey(ws);
+    const stepNs = new Set(steps.map((s) => s.n));
+    const cpErrors = [];
+    const cps = [];
+    for (const f of readdirSync(cpDir).filter((x) => /^\d+\.json$/.test(x))) {
+      let c;
+      try { c = JSON.parse(readFileSync(join(cpDir, f), "utf8")); } catch (err) {
+        if (stepNs.has(Number(f.slice(0, -5)))) cpErrors.push({ file: `runs/${run}/checkpoints/${f}`, error: `illeggibile: ${String(err?.message ?? err).split("\n")[0].slice(0, 160)}` });
+        continue;
+      }
+      if (c?.plan_id !== plan.plan_id) continue;
+      if (!verifyCheckpoint(key, c)) { cpErrors.push({ file: `runs/${run}/checkpoints/${f}`, error: "firma non valida" }); continue; }
+      cps.push(c);
+    }
+    const status = finish ? "stopped" : !cpErrors.length && cps.every((c) => c.status === "ok" || c.status === "novelty") ? "green" : "yellow";
+    if (cpErrors.length) { res.checkpoint_errors = cpErrors; for (const e of cpErrors) console.error(`step-check: ${e.file} ${e.error}: il run non è verde`); }
     const { planHash } = await import("../chrome/compile-plan.mjs");
-    const resultDoc = YAML.stringify({ plan_id: plan.plan_id, plan_hash: planHash(plan), fingerprint: plan.fingerprint ?? planHash(plan), plan_file: planFile, run, status, steps: steps.length, completed_at: now.toISOString() });
+    const resultDoc = YAML.stringify({ plan_id: plan.plan_id, plan_hash: planHash(plan), fingerprint: plan.fingerprint ?? planHash(plan), plan_file: planFile, run, status, steps: steps.length, completed_at: now.toISOString(), ...(cpErrors.length ? { checkpoint_errors: cpErrors } : {}) });
     writeFileAtomic(join(runDir, "result.yaml"), resultDoc);
     // WP09b: un run di select-suite esegue più casi: l'esito resta anche per piano (runs/<RUN>/results/<plan_id>.yaml),
     // che compile-plan (≥ 3 verdi) e la promozione (3 run coerenti) contano senza che il caso successivo lo sovrascriva

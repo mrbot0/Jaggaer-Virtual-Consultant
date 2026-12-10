@@ -10,7 +10,8 @@
 //     - shadow → promoted: 3 run coerenti (gli ultimi 3 esiti verdi del piano: il piano può differire fra run solo per i
 //       dati del run, come il prefisso NRT-<data>-<run>; le modifiche del caso le sorveglia lint-spec --against), 1 se il soggetto era
 //       consolidato con precedente di suite verde (epistemic_at_generation.green_precedent); mai con una contraddizione
-//       (CTR) aperta sul soggetto; un NEG promosso dichiara expected_errors;
+//       (CTR) aperta sul soggetto, né con esiti del piano illeggibili (resultErrors, da runResults); un NEG promosso
+//       dichiara expected_errors;
 //     - quarantine → shadow: solo a mano (reason), dopo la riparazione.
 //   apply(ws, { customer, file, decision, now }) → scrive lo stato nel file del caso e una riga in
 //     customers/<C>/tests/promotion-log.jsonl (mai in kb/: i casi stanno in tests/).
@@ -44,7 +45,7 @@ export function flakiness(results, { window = 10 } = {}) {
   return flips;
 }
 
-export function decide(caso, { results: all = [], fingerprint = null, greenPrecedent = false, openCtr = [], lint = [], window = 10, flakyBudget = 1 } = {}) {
+export function decide(caso, { results: all = [], resultErrors = [], fingerprint = null, greenPrecedent = false, openCtr = [], lint = [], window = 10, flakyBudget = 1 } = {}) {
   const from = caso.state;
   // WP09b giro 1 (I3): con l'impronta contano solo gli esiti della versione attuale del caso
   const results = fingerprint ? all.filter((r) => r.fingerprint === fingerprint) : all;
@@ -63,6 +64,9 @@ export function decide(caso, { results: all = [], fingerprint = null, greenPrece
   if (from === "shadow") {
     const ctr = openCtr.filter((c) => c.unreadable || subjects.has(c.a_code) || subjects.has(c.b_code) || subjects.has(c.subject));
     if (ctr.length) return stay(`contraddizione aperta sul soggetto (${ctr.map((c) => (c.unreadable ? `${c.code} illeggibile: ${c.error ?? "?"}` : c.code)).join(", ")}): mai promuovere`);
+    // 10/12/2026 (perf-2, fallimenti silenziosi): un esito del piano illeggibile non sparisce dal conto (prima: scartato,
+    // e gli ultimi 3 verdi leggibili promuovevano il caso anche se l'esito illeggibile era rosso): si resta in shadow
+    if (resultErrors.length) return stay(`esiti del piano illeggibili (${resultErrors.map((e) => `${e.run}: ${e.error}`).join("; ")}): correggere i file prima di promuovere`);
     if (caso.genre === "NEG" && !(caso.expected_errors ?? []).length) return stay("un NEG si promuove solo con gli errori attesi (ERR) dichiarati");
     // il precedente verde si ricava dai risultati (greenPrecedent), mai dalla dichiarazione del caso stesso
     const fast = caso.epistemic_at_generation?.shape === "consolidato" && greenPrecedent === true;
@@ -106,9 +110,10 @@ export function greenPrecedentOf(ws, customer, caso) {
 }
 
 export function evaluateCase(ws, customer, caso) {
-  const results = runResults(ws, customer, { planIds: [`PLAN.${caso.id}`] });
+  const resultErrors = [];
+  const results = runResults(ws, customer, { planIds: [`PLAN.${caso.id}`], errors: resultErrors });
   const lint = caso.state === "candidate" ? [...lintCase(caso, { ws, customer }), ...lintScope(caso, { ws, customer })] : [];
-  return decide(caso, { results, fingerprint: caseFingerprint(caso), greenPrecedent: greenPrecedentOf(ws, customer, caso), openCtr: openContradictions(ws, customer), lint });
+  return decide(caso, { results, resultErrors, fingerprint: caseFingerprint(caso), greenPrecedent: greenPrecedentOf(ws, customer, caso), openCtr: openContradictions(ws, customer), lint });
 }
 
 export function apply(ws, { customer, file, caso, decision, now = new Date(), by = "promotion" }) {

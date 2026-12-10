@@ -1,7 +1,7 @@
 // kb template-learn (spec 2026-10-06 §3.8): impara un template di caricamento massivo (xlsx) — foglio, intestazione,
 // colonne, obbligatori, liste di valori — e lo salva come voce TPL del cliente, con il file vuoto accanto.
 //   node scripts/kb/template-learn.mjs --file <xlsx> --object "<oggetto>" --scope <S> --page <sig> [--tipo config|dati] [--customer C] [--modulo <M>] [--fonte utente|tenant] [--json]
-// Exit code: 0 scritto · 1 uso · 2 sistema · 3 cliente diverso da quello della sessione.
+// Exit code: 0 scritto · 1 uso · 2 sistema · 3 cliente diverso da quello della sessione o sessione illeggibile.
 // Revisione finale: il file salvato è sempre ripulito delle righe sotto l'intestazione (anche dalle shared strings) e
 // l'impronta è la sua; `example` non salva mai valori di celle (Ruling F3: dati del cliente fuori da kb/); intestazione su
 // più righe ⇒ rifiuto (Ruling F4: template-fill cancellerebbe la seconda riga); `kind` config|data (Ruling F1, predefinito
@@ -74,7 +74,7 @@ con il file vuoto in templates/files/. Lo stesso oggetto aggiorna la voce esiste
 Il file salvato è sempre ripulito delle righe sotto l'intestazione e la voce non salva valori delle celle: un template
 già compilato non porta dati del cliente nella knowledge. Un'intestazione su più righe è rifiutata.
 
-Exit code: 0 scritto · 1 uso · 2 sistema · 3 cliente diverso da quello della sessione.`;
+Exit code: 0 scritto · 1 uso · 2 sistema · 3 cliente diverso da quello della sessione o sessione illeggibile.`;
 
 export async function main(argv, env = process.env) {
   const { opts } = parseArgs(argv);
@@ -92,9 +92,10 @@ export async function main(argv, env = process.env) {
     if (!kind) return fail(asJson, 1, "--tipo: config (oggetti di configurazione, predefinito) o dati (record di business)");
     const bad = confineInputs(opts, ["file"], { env });
     if (bad) return fail(asJson, 1, bad);
-    const { resolveSessionId, loadSession } = await import("../admin/session.mjs");
+    const { resolveSessionId, sessionForIsolation } = await import("../admin/session.mjs");
     let session = null;
-    try { const sid = resolveSessionId({ workspace: ws, arg: opts.session, env }); session = sid ? loadSession(ws, sid).session : null; } catch { session = null; }
+    // perf-2: sessione risolta ma illeggibile ⇒ rifiuto (exit 3), non «nessun cliente» (fail-closed, §46.4)
+    try { session = sessionForIsolation(ws, resolveSessionId({ workspace: ws, arg: opts.session, env })).session ?? null; } catch (e) { return fail(asJson, 3, e.message); }
     const customer = opts.customer ?? session?.customer;
     if (!customer) return fail(asJson, 1, "nessun cliente: --customer <C> o una sessione attiva");
     if (session?.customer && customer !== session.customer) return fail(asJson, 3, `--customer ${customer} diverso dal cliente della sessione (${session.customer})`);

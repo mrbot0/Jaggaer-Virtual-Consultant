@@ -77,7 +77,10 @@ export function pending(db, { session } = {}) {
 }
 
 // releasesNow: release ordinate dalla più vecchia, l'ultima è la corrente (nomi o { name }).
-export function expire(db, releasesNow, { root, at = new Date().toISOString() } = {}) {
+// 10/12/2026 (perf-2, fallimenti silenziosi): un esito che non si registra (DEC sparita dal registro, file non scritto)
+// non ferma gli altri (prima: eccezione al primo, nessuno dei successivi scaduto): va in `errors` ({ dec, error }), se
+// passato, e il giro prosegue; senza `errors` l'eccezione propaga come prima.
+export function expire(db, releasesNow, { root, at = new Date().toISOString(), errors = null } = {}) {
   const names = (releasesNow ?? []).map((r) => (typeof r === "string" ? r : r?.name)).filter(Boolean);
   if (!names.length) throw new OutcomeInputError("expire: elenco delle release vuoto");
   const idx = new Map(names.map((n, i) => [n, i]));
@@ -87,8 +90,14 @@ export function expire(db, releasesNow, { root, at = new Date().toISOString() } 
     if (!p.release || !idx.has(p.release)) continue;          // release ignota: non si può dire, si lascia pendente
     const age = cur - idx.get(p.release);
     if (age < EXPIRE_AFTER_RELEASES) continue;
-    record(db, root, { dec: p.dec, result: "non-verificabile", verified_by: "tempo", at,
-      note: `nessuna verifica entro ${EXPIRE_AFTER_RELEASES} release (${p.release} → ${names[cur]})` });
+    try {
+      record(db, root, { dec: p.dec, result: "non-verificabile", verified_by: "tempo", at,
+        note: `nessuna verifica entro ${EXPIRE_AFTER_RELEASES} release (${p.release} → ${names[cur]})` });
+    } catch (e) {
+      if (!errors) throw e;
+      errors.push({ dec: p.dec, error: String(e?.message ?? e).split("\n")[0].slice(0, 200) });
+      continue;
+    }
     expired.push({ dec: p.dec, release: p.release, age });
   }
   return expired;
@@ -115,11 +124,12 @@ Registro degli esiti (§12.1, §29.6).
   --confirm      esito 'confermata' · --disprove 'smentita' · --partial 'parziale'
                  --by: chi verifica (esecuzione · umano · contraddizione; default umano);
                  mai l'agente che ha preso la DEC (exit 3)
-  --expire       DEC senza verifica da ${EXPIRE_AFTER_RELEASES} release → non-verificabile (--releases dalla più vecchia)
+  --expire       DEC senza verifica da ${EXPIRE_AFTER_RELEASES} release → non-verificabile (--releases dalla più vecchia);
+                 un esito che non si registra non ferma gli altri (errors, ok:false, partial:true, exit 2)
 Scrive <root>/outcomes/<DEC>.out.yaml e la riga outcomes del DB.
 
 Exit code: 0 ok · 1 errore utente (argomenti, DEC inesistente, esito fuori vocabolario, DB assente)
-· 2 errore di sistema · 3 rifiutato per policy (autore della DEC, esito già registrato diverso).`;
+· 2 errore di sistema o --expire parziale · 3 rifiutato per policy (autore della DEC, esito già registrato diverso).`;
 
 export function run(argv) {
   const { opts } = parseArgs(argv, { flags: ["week", "expire"] });
@@ -138,9 +148,11 @@ export function run(argv) {
     }
     if (opts.expire) {
       if (!opts.root || !opts.releases) return fail(asJson, 1, "--expire richiede --root e --releases R1,R2,…");
-      const r = expire(db, String(opts.releases).split(",").map((s) => s.trim()).filter(Boolean), { root: opts.root });
-      console.log(JSON.stringify(asJson ? { ok: true, expired: r } : r));
-      return 0;
+      const errors = [];
+      const r = expire(db, String(opts.releases).split(",").map((s) => s.trim()).filter(Boolean), { root: opts.root, errors });
+      for (const e of errors) console.error(`learn outcomes --expire: ${e.dec}: ${e.error}`);
+      console.log(JSON.stringify(asJson ? { ok: !errors.length, ...(errors.length ? { partial: true, errors } : {}), expired: r } : r));
+      return errors.length ? 2 : 0;
     }
     const since = opts.week ? new Date(Date.now() - 7 * 86400000).toISOString() : undefined;
     const out = { pending: pending(db, { session: opts.session }), outcomes: listOutcomes(db, { session: opts.session, since }) };

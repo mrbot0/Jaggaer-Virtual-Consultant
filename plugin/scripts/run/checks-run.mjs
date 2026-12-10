@@ -12,7 +12,7 @@
 //      [--cost <token>] [--probe <file.yaml>] [--since <ISO>] [--session <id>] [--workspace <dir>] [--json]
 //      con --run i passi browser vanno in runs/<RUN>/checks/<cluster>.plan.json
 // Exit: 0 tutti superati (o da eseguire sul browser) · 1 argomenti · 2 errore di sistema · 3 un check fallito blocca.
-import { readFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { join, isAbsolute, resolve as resolvePath } from "node:path";
 import YAML from "yaml";
 import { parseArgs, fail } from "../lib/args.mjs";
@@ -93,12 +93,20 @@ export const SCRIPT_CHECKS = Object.freeze({
     const since = ctx.since ? Date.parse(ctx.since) : ctx.now.getTime() - 3600e3;
     const dir = join(ctx.ws, "customers", ctx.customer, "observations");
     const hits = [];
+    // 10/12/2026 (perf-2, fallimenti silenziosi): un'osservazione illeggibile scritta nella finestra (data del file) non
+    // vale come «nessun errore» (prima: saltata, e il check passava): il check fallisce come non verificabile
+    const unreadable = [];
     if (existsSync(dir)) for (const f of readdirSync(dir).filter((x) => x.endsWith(".yaml")).sort().slice(-500)) {
-      let o; try { o = YAML.parse(readFileSync(join(dir, f), "utf8")); } catch { continue; }
+      let o; try { o = YAML.parse(readFileSync(join(dir, f), "utf8")); } catch {
+        let mtime = Infinity; try { mtime = statSync(join(dir, f)).mtimeMs; } catch { /* data ignota: conta */ }
+        if (mtime >= since) unreadable.push(f);
+        continue;
+      }
       if (Date.parse(o?.ts ?? 0) < since || !(o?.errors ?? []).length) continue;
       if (!locs.length || locs.some((l) => obsMatchesLocation(o, l))) hits.push(o.id);
     }
-    return hits.length ? failed(`errori osservati sulle pagine governate: ${hits.join(", ")}`) : pass("0 errori nelle osservazioni delle pagine governate");
+    if (hits.length || unreadable.length) return failed([hits.length ? `errori osservati sulle pagine governate: ${hits.join(", ")}` : null, unreadable.length ? `osservazioni recenti illeggibili (esito non verificabile): ${unreadable.join(", ")}` : null].filter(Boolean).join(" · "));
+    return pass("0 errori nelle osservazioni delle pagine governate");
   },
   // S.STD.XSC.CHK.0004 — stub inbound raggiungibile: in sandbox, con la sonda della pipeline (--probe) o sul browser
   "stub-reachable": (ctx) => {
@@ -109,6 +117,8 @@ export const SCRIPT_CHECKS = Object.freeze({
   // S.STD.XSC.CHK.0005 — fixture strutturali presenti (lookup_or_fail per ognuna dei casi della run)
   "fixtures-present": (ctx) => {
     const cases = ctx.cases ?? [];
+    // perf-2: i casi del manifest illeggibili non spariscono (prima: fixture «trovate» sui soli casi leggibili)
+    if ((ctx.case_errors ?? []).length) return failed(`casi del manifest illeggibili (fixture non verificabili): ${ctx.case_errors.map((e) => `${e.file} (${e.error})`).join(", ")}`);
     if (!cases.length) return skip("nessun caso della run (manifest assente)");
     const reg = loadRegistry(ctx.ws, ctx.customer);
     const missing = cases.flatMap((c) => resolveCaseFixtures(c, reg, { env: ctx.session?.env?.id ?? null }).missing.map((m) => `${c.id}:${m.name}`));
@@ -168,6 +178,22 @@ export function loadChecks(ws, customer, { cluster = null, codes = null, unreada
     }
   }
   return all.filter((c) => (codes?.length ? codes.includes(c.id) : true) && (cluster ? (c.cluster ?? []).includes(cluster) : true)).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+// Casi della run dal manifest (runs/<RUN>/manifest.yaml → file dei casi). perf-2: un caso illeggibile va in errors
+// ({ file, error }) invece di sparire; manifest assente ⇒ cases null; manifest illeggibile ⇒ eccezione (come prima).
+export function manifestCases(ws, customer, runCode) {
+  const m = join(ws, "customers", customer, "runs", runCode, "manifest.yaml");
+  if (!existsSync(m)) return { cases: null, errors: [] };
+  const errors = [];
+  const cases = [];
+  for (const c of YAML.parse(readFileSync(m, "utf8"))?.cases ?? []) {
+    try {
+      const doc = YAML.parse(readFileSync(join(ws, "customers", customer, c.file), "utf8"));
+      if (doc && typeof doc === "object") cases.push(doc); else errors.push({ file: c.file, error: "caso vuoto o non valido" });
+    } catch (err) { errors.push({ file: c?.file ?? null, error: String(err?.message ?? err).split("\n")[0].slice(0, 160) }); }
+  }
+  return { cases, errors };
 }
 
 export function runChecks(ctx, { cluster = null, codes = null } = {}) {
@@ -230,12 +256,8 @@ export function run(argv, env = process.env) {
     const plan = opts.plan ? (() => { const p = join(ws, "customers", customer, opts.plan); const c = inputFile(existsSync(p) ? p : opts.plan, { env }); if (c.error) throw new Error(`--plan: ${c.error}`); return JSON.parse(readFileSync(c.abs, "utf8")); })() : null;
     const cfp = opts.cfp ? (/^[SC]\..*\.CFP\.\d{4}$/.test(opts.cfp) ? loadItem(ws, opts.cfp, customer) : readYaml(opts.cfp)) : null;
     if (opts.cfp && !cfp) return fail(asJson, 1, `${opts.cfp} non trovata`);
-    let cases = null;
-    if (runCode) {
-      const m = join(ws, "customers", customer, "runs", runCode, "manifest.yaml");
-      if (existsSync(m)) cases = (YAML.parse(readFileSync(m, "utf8"))?.cases ?? []).map((c) => { try { return YAML.parse(readFileSync(join(ws, "customers", customer, c.file), "utf8")); } catch { return null; } }).filter(Boolean);
-    }
-    const ctx = { ws, customer, session, run: runCode, plan, cfp, cases, cost: opts.cost ?? 0, probe: opts.probe ? readYaml(opts.probe) : null, since: opts.since ?? null, now: new Date() };
+    const m = runCode ? manifestCases(ws, customer, runCode) : { cases: null, errors: [] };
+    const ctx = { ws, customer, session, run: runCode, plan, cfp, cases: m.cases, case_errors: m.errors, cost: opts.cost ?? 0, probe: opts.probe ? readYaml(opts.probe) : null, since: opts.since ?? null, now: new Date() };
     const r = runChecks(ctx, { cluster: opts.cluster ?? null, codes: codes.length ? codes : null });
     let planFile = null;
     if (runCode && r.plan_steps.length) {
