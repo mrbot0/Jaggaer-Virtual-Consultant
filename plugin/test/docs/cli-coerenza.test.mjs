@@ -443,7 +443,7 @@ test("cli-coerenza: ogni invocazione documentata corrisponde alla CLI reale dell
 });
 
 test("cli-coerenza: ogni percorso di script nominato nei documenti, in hooks.json e nella dispatch-table esiste", () => {
-  const files = [...DOCS, join(ROOT, "hooks", "hooks.json"), join(ROOT, "hooks", "lib", "dispatch-table.json")];
+  const files = [...DOCS, join(ROOT, "hooks", "hooks.json"), join(ROOT, "hooks", "lib", "dispatch-table.json"), join(ROOT, "hooks", "lib", "post-dispatch-table.json")];
   const refs = pathMentions(files);
   assert.ok(refs.length >= 300, `percorsi trovati: ${refs.length}`);
   const missing = refs.filter((r) => !existsSync(join(ROOT, r.path))).map((r) => `${r.file}:${r.line} ${r.path}`);

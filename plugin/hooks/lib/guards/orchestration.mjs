@@ -11,12 +11,16 @@
 //    più un salto di tier sopra il primo dispatch; un secondo tier superiore è negato. Si valuta sotto il lock di
 //    invocations.jsonl (tierRefusal), insieme alla prenotazione del budget.
 import { existsSync, readFileSync } from "node:fs";
-import YAML from "yaml";
+import { YAML } from "../lazy-yaml.mjs";
 import { controlFile, readControl, confirmPending, controlState, transcriptCandidates, ALL } from "../control.mjs";
 import { vigilanceStreak, VIGILANCE_LIMIT, VIGILANCE_MESSAGE } from "../invocations.mjs";
 import { readJsonl } from "../state-summary.mjs";
 import { invocationsFile } from "../workspace.mjs";
-import { itemFile, CODE_RE } from "../../../scripts/lib/kb-items.mjs";
+// 10/12/2026 (punto 1, costo degli hook): scripts/lib/kb-items.mjs importa `yaml` in testa; serve solo ai contratti di
+// handoff (Agent/Task), quindi si carica con preloadOrchestration() — chiamato da guard-budget prima di valutare un
+// dispatch — e non a ogni Bash. Senza precaricamento handoffRefusal lancia (⇒ deny fail-closed del dispatcher).
+let kbItems = null;
+export async function preloadOrchestration() { kbItems ??= await import("../../../scripts/lib/kb-items.mjs"); }
 
 export const TIER_RANK = { T0: 0, T1: 1, T2: 2 };
 export const TOP_TIER = "T2";
@@ -52,6 +56,8 @@ export function controlFor(ctx) {
 function handoffRefusal(ctx, h) {
   if (h.via !== "agent-manager") return `handoff senza via: agent-manager (§24.2): nessun agente parla direttamente con un altro, ogni richiesta oltre confine passa dal manager`;
   const code = typeof h.contract === "string" ? h.contract : "";
+  if (!kbItems) throw new Error("orchestrazione: kb-items non precaricato (preloadOrchestration)");
+  const { itemFile, CODE_RE } = kbItems;
   const m = CODE_RE.exec(code);
   if (!m || m[4] !== "HND") return `handoff senza contratto HND valido (contract: <codice HND>, §24.2): ${code || "assente"}`;
   const f = itemFile(ctx.ws, code, ctx.session.customer);

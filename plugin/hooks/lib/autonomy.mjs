@@ -3,7 +3,7 @@
 // Fail-closed: file del cliente illeggibile o fuori elenco ⇒ basso.
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import YAML from "yaml";
+import { YAML } from "./lazy-yaml.mjs";
 
 export const LEVELS = Object.freeze(["basso", "medio", "alto"]);
 const rank = (l) => LEVELS.indexOf(l);

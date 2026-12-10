@@ -1,0 +1,40 @@
+{
+  "note": "Tabella degli hook di PostToolUse (10/12/2026, punto 1 del piano velocità e stabilità: un solo processo per chiamata). Stessa struttura dei gruppi che stavano in hooks.json: matcher (regex ancorata sul nome dello strumento) e script. La esegue hooks/scripts/post-dispatch.mjs nell'ordine della tabella, una parte alla volta: il guasto di una parte non ferma le altre (avviso, fail-open).",
+  "PostToolUse": [
+    {
+      "matcher": ".*",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/audit-append.mjs\"",
+          "timeout": 5
+        }
+      ]
+    },
+    {
+      "matcher": "mcp__.*([Cc]hrome|[Bb]rowser|[Pp]laywright|[Pp]uppeteer|[Ss]elenium|[Dd]ev[Tt]ools).*",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/browser-origin.mjs\"",
+          "timeout": 5
+        },
+        {
+          "type": "command",
+          "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/observe-append.mjs\"",
+          "timeout": 60
+        }
+      ]
+    },
+    {
+      "matcher": "mcp__.*([Aa][Ll][Mm]|[Jj][Ii][Rr][Aa]|[Aa][Tt][Ll][Aa][Ss][Ss][Ii][Aa][Nn]|[Xx][Rr][Aa][Yy]).*__.*",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/alm-record.mjs\"",
+          "timeout": 5
+        }
+      ]
+    }
+  ]
+}

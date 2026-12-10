@@ -22,17 +22,16 @@ import { simpleNodeCall } from "../exact-argv.mjs";
 import { allows } from "../policy.mjs";
 import { skeleton } from "../paths.mjs";
 import { openInvocations } from "../state-summary.mjs";
-import { parsePromptHeader } from "../../../scripts/admin/agent-prompt.mjs";
 import { guarded, denyAudited, sameFile, SHELL_TOOLS, readOnlyShell, shellSegments } from "./common.mjs";
 const INTERP_WORD = /^(?:.*[\\/])?(node|nodejs|deno|bun|tsx|ts-node|npx|python3?|py|perl|ruby|php|sh|bash|zsh|dash|ksh|fish|pwsh|powershell|cmd)(\.exe)?$/i;
 import { checkRemaining, enforceClass, estimateTask } from "../../../scripts/decide/budget.mjs";
 import { withFileLock } from "../fsx.mjs";
 import { planFilePath } from "../../../scripts/admin/approvals.mjs";
-import YAML from "yaml";
+import { YAML } from "../lazy-yaml.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { redact } from "../redact.mjs";
-import { dispatchRefusal, tierRefusal, tierOf, tierInfo, taskKeyOf } from "./orchestration.mjs";
+import { dispatchRefusal, tierRefusal, tierOf, tierInfo, taskKeyOf, preloadOrchestration } from "./orchestration.mjs";
 import { readJsonl } from "../state-summary.mjs";
 
 // Il file del piano attivo (relativo alla cartella del cliente) → oggetto | null.
@@ -182,7 +181,18 @@ function checkShell(ctx) {
   return ctx.agentId ? checkSubAgentShell(ctx, cmd, refs) : checkMainShell(ctx, refs);
 }
 
-export const decide = guarded(G, (ctx) => {
+// 10/12/2026 (punto 1, costo degli hook): scripts/admin/agent-prompt.mjs (header del dispatch) e i contratti di handoff
+// importano `yaml`; si caricano solo per Agent/Task, prima della decisione sincrona, non a ogni Bash.
+let parsePromptHeader = null;
+export async function decide(input, env = process.env) {
+  if (AGENT_TOOLS.has(String(input?.tool_name ?? ""))) {
+    parsePromptHeader ??= (await import("../../../scripts/admin/agent-prompt.mjs")).parsePromptHeader;
+    await preloadOrchestration();
+  }
+  return decideNow(input, env);
+}
+
+const decideNow = guarded(G, (ctx) => {
   if (SHELL_TOOLS.has(ctx.tool)) return checkShell(ctx);
   if (!AGENT_TOOLS.has(ctx.tool)) return null;
   const { session, ti } = ctx;
