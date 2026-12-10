@@ -118,7 +118,8 @@ export function createServer({ env = process.env, cwd = process.cwd(), fetchImpl
       const defect = { summary: a.summary, scope: a.scope, description: a.description ?? "", issue_type: type, labels: a.labels, precedent: a.precedent ?? null, attachments: a.attachments ?? [] };
       const attachments = c.customer ? await materializeAttachments(c.ws, c.customer, defect.attachments) : [];
       if (!c.customer && defect.attachments.length) throw new AlmError("config", "allegati senza un cliente attivo");
-      const r = await withQueue(c.config, c.queue, () => c.adapter.createDefect({ ...defect, attachments }), { op: "defect", run: a.run ?? null, payload: { defect } });
+      // 10/12/2026 (ciclo 3): la voce della coda porta lo scope del Defect (prima null: alm_queue_status non lo mostrava)
+      const r = await withQueue(c.config, c.queue, () => c.adapter.createDefect({ ...defect, attachments }), { op: "defect", run: a.run ?? null, scope: a.scope ?? null, payload: { defect } });
       if (r.key) created.add(r.key);
       return r.queued ? r : { key: r.key };
     },

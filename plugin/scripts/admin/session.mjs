@@ -287,6 +287,19 @@ async function useCustomer(ws, sid, id, { create, actor }) {
   let session;
   // Il codice si conserva: dallo stato leggibile, o recuperato da uno stato corrotto ma analizzabile.
   const keepCode = (c) => (typeof c === "string" && SESSION_CODE_RE.exec(c)?.[1] === id ? c : null);
+  // 10/12/2026 (ciclo 3 di bug fixing, AVVA → ENEL → AVVA nella stessa sessione): tornando su un cliente il suo
+  // session.json si riprendeva com'era — ambiente verificato, URL e mappa della pagina vista prima (il browser intanto era
+  // sull'altro tenant e guard-environment legge current_url), lettura trasversale di un dispatch chiuso, esplorazione
+  // aperta da una frase già consumata. Al ritorno (cliente diverso dal precedente) si azzera lo stato legato al browser e
+  // ai dispatch; scope, budget, pendenze, piano e ambiente dichiarato restano. Riselezionare lo stesso cliente non azzera.
+  const reset = [];
+  const resetStale = (s) => {
+    if (s.env && typeof s.env === "object" && (s.env.verified || s.env.verified_at)) { s.env = { ...s.env, verified: false, verified_at: null, signals: {} }; reset.push("env_verification"); }
+    const b = s.browser && typeof s.browser === "object" ? s.browser : null;
+    if (b && (b.current_url || b.tab || b.snapshot)) { const { snapshot: _snap, ...rest } = b; s.browser = { ...rest, current_url: null, tab: null, updated_by: "use-customer" }; reset.push("browser"); }
+    if (s.cross_read && typeof s.cross_read === "object" && Object.keys(s.cross_read).length) { delete s.cross_read; reset.push("cross_read"); }
+    if (s.mode === "esplorazione") { s.mode = "nrt"; s.mode_approval = null; reset.push("mode_esplorazione"); }
+  };
   session = withSessionCodeLock(ws, id, () => {
     if (target && !target.corrupt) {
       const code = keepCode(target.session.session_code) ?? nextSessionCode(ws, id);
@@ -296,6 +309,7 @@ async function useCustomer(ws, sid, id, { create, actor }) {
         s.plugin_version = pluginVersion();
         if (budget) s.budget = budget;
         if (!keepCode(s.session_code)) s.session_code = code;
+        if (prev !== id) resetStale(s);
       });
     }
     const code = keepCode(target?.parsed?.session_code) ?? nextSessionCode(ws, id);
@@ -306,8 +320,9 @@ async function useCustomer(ws, sid, id, { create, actor }) {
   // Successo solo se il risultato passa il predicato che useranno gli hook (F1).
   try { loadSession(ws, sid); } catch (err) { throw new CliError(2, `riparazione non riuscita: ${err.message}`); }
   const backups = [pointerBackup, sessionBackup].filter(Boolean);
-  appendAudit(ws, { session: sid, customer: id, scope: session.scope, kind: "session", actor, payload: { action: "use-customer", from: prev, to: id, created: !!create, repaired: backups.length ? { pointer: !!pointerBackup, session: !!sessionBackup } : null } });
-  return { session, previous: prev, ...(backups.length ? { backups } : {}) };
+  appendAudit(ws, { session: sid, customer: id, scope: session.scope, kind: "session", actor, payload: { action: "use-customer", from: prev, to: id, created: !!create, repaired: backups.length ? { pointer: !!pointerBackup, session: !!sessionBackup } : null, ...(reset.length ? { reset } : {}) } });
+  const note = reset.length ? `ritorno sul cliente (${prev ?? "—"} → ${id}): azzerati ${reset.join(", ")} della sessione precedente su ${id}; ${reset.includes("env_verification") ? `riverifica l'ambiente ${session.env?.id ?? ""} con env-check, ` : ""}${reset.includes("mode_esplorazione") ? "per esplorare serve di nuovo la frase dell'utente, " : ""}${reset.includes("cross_read") ? "la lettura trasversale si concede di nuovo prima del dispatch, " : ""}il browser va riportato su un host dichiarato con una navigate`.replace(/, il browser/, " e il browser") : null;
+  return { session, previous: prev, ...(backups.length ? { backups } : {}), ...(reset.length ? { reset, note } : {}) };
 }
 
 function useScope(ws, sid, raw, { actor }) {

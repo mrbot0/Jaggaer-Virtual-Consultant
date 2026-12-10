@@ -28,7 +28,9 @@ tetto dell'ambiente), budget usato/totale, pendenze. Regole:
   3. exit 0 = verificato (≥ 2 segnali); exit 3 = `unknown` o rifiutato: riporta segnali e motivo
      (§58 "Ambiente non riconosciuto"), **non forzare** e non ripetere con un altro snapshot.
   Cambiare ambiente azzera la verifica e chiude la modalità esplorazione (torna `nrt`: nel nuovo ambiente servono di
-  nuovo la frase dell'utente e `mode esplorazione`; il campo `note` lo dice). Senza cliente attivo `show` risponde con
+  nuovo la frase dell'utente e `mode esplorazione`; il campo `note` lo dice). Anche **tornare** su un cliente già usato
+  nella sessione (`customer AVVA` dopo ENEL) azzera verifica dell'ambiente, URL e mappa del browser, lettura trasversale
+  ed esplorazione di quel cliente (campi `reset` e `note`): riverifica l'ambiente prima di agire. Senza cliente attivo `show` risponde con
   `session: null` e `hint` (exit 0). exit 3 su `use env` = environments.yaml viola le regole di
   produzione (es. `type: prod` con tre approvazioni mancanti o con il livello rosso in `config_levels`; `write_data` in
   produzione è un interruttore dell'utente, vero o falso, e non dà exit 3): si corregge il file fuori sessione.

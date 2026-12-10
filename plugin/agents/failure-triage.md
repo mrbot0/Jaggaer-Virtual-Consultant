@@ -16,7 +16,7 @@ run, `<sid>` la cartella di sessione di `allowed_paths`, `<SES>` il codice di se
 ## Cella
 
 Leggi, solo con Read, il dossier del run (`customers/<C>/runs/<RUN>/**`: manifest, checkpoint, risultati, messaggi
-d'errore, `delta.yaml` della release), il kb dello scope (`customers/<C>/kb/scopes/<S>/**`, `product/kb/scopes/<S>/**`)
+d'errore, `delta.yaml` della release copiato nel run da select-suite; se manca, `delta_crosscheck=assente`), il kb dello scope (`customers/<C>/kb/scopes/<S>/**`, `product/kb/scopes/<S>/**`)
 e, come contesto, i `PBK` dello scope in `customers/<C>/analysis/` (sei fra i ruoli analitici di
 guard-domain-boundary). Non hai Write, Glob, Grep (T0, impronta minima, §44.2): non scrivi file — le DEC le scrivono
 gli script, la lezione la consegni come bozza nel rapporto. Non leggi altri scope, altri clienti. L'hook nega: non

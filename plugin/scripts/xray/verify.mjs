@@ -4,8 +4,8 @@
 // (getExecution dell'adattatore).
 //
 // CLI: node scripts/xray/verify.mjs --run <RUN> [--scope S] [--customer C] [--workspace <dir>] [--json]
-// Exit: 0 coerente · 1 argomenti, configurazione o nulla di pubblicato · 2 errore di sistema · 3 differenze o
-//       esecuzione illeggibile.
+// Exit: 0 coerente (anche con scope ancora in coda offline: `queued`, complete:false) · 1 argomenti, configurazione o nulla
+//       di pubblicato né in coda · 2 errore di sistema · 3 differenze o esecuzione illeggibile.
 import { parseArgs } from "../lib/args.mjs";
 import { isMain } from "../lib/is-main.mjs";
 import { readPayload, readPublished } from "../../mcp/alm-server/queue.mjs";
@@ -33,24 +33,34 @@ export async function verify(c, { run, scope = null }) {
   if (badRun) throw new XrayError(1, badRun);
   const pub = readPublished(c.ws, c.customer, run);
   const doc = readPayload(c.ws, c.customer, run);
-  const scopes = Object.entries(pub.scopes ?? {}).filter(([S, p]) => (!scope || S === scope) && p.execution_key && p.imported_at);
-  if (!scopes.length || !doc) {
-    // pubblicazione in coda offline (Jira giù): lo si dice, invece di "publish prima"
-    let queued = 0;
-    try { queued = c.queue.list().filter((e) => e.status === "pending" && e.run === run && (!scope || e.scope === scope)).length; } catch { queued = 0; }
-    if (queued) throw new XrayError(1, `pubblicazione di ${run}${scope ? ` (scope ${scope})` : ""} in coda offline (${queued} voci pendenti): retry-queued quando Jira/Xray tornano raggiungibili, poi verify`);
-    throw new XrayError(1, `nulla di pubblicato per ${run}${scope ? ` (scope ${scope})` : ""}: xray publish prima`);
-  }
-  if (typeof c.adapter.getExecution !== "function") throw new XrayError(1, "l'adattatore non legge le esecuzioni");
-  await c.adapter.authenticate();
+  // 10/12/2026 (ciclo 3 di bug fixing): una pubblicazione in coda offline (Jira giù, publish esce con 0: ADR-22) non è un
+  // errore di verify. Prima: exit 1 se tutto era in coda, e con uno scope pubblicato e uno in coda il secondo spariva.
+  // Ora si verifica ciò che è pubblicato e si riportano gli scope in coda (`queued`, `complete: false`); exit 1 resta
+  // solo per "nulla di pubblicato né in coda". Una coda illeggibile non ferma la verifica: va in `warnings`.
+  // Contano solo gli import in coda (la pubblicazione dei risultati): un Defect in coda non è un'esecuzione da verificare.
+  const warnings = [];
+  let pending = [];
+  try { pending = c.queue.list().filter((e) => e.status === "pending" && e.op === "import" && e.run === run && (!scope || e.scope === scope)); } catch (err) { warnings.push(`coda offline illeggibile: ${err?.message ?? err}`); }
+  const scopes = doc ? Object.entries(pub.scopes ?? {}).filter(([S, p]) => (!scope || S === scope) && p.execution_key && p.imported_at) : [];
+  const verifiedScopes = new Set(scopes.map(([S]) => S));
+  const queuedBy = new Map();
+  for (const e of pending) if (!verifiedScopes.has(e.scope)) queuedBy.set(e.scope ?? "?", [...(queuedBy.get(e.scope ?? "?") ?? []), e.id]);
+  const queued = [...queuedBy].sort(([a], [b]) => String(a).localeCompare(String(b))).map(([S, ids]) => ({ scope: S, entries: ids.length, ids }));
+  if (!scopes.length && !queued.length) throw new XrayError(1, `nulla di pubblicato per ${run}${scope ? ` (scope ${scope})` : ""}: xray publish prima`);
   const out = [];
-  for (const [S, p] of scopes) {
-    const back = await c.adapter.getExecution(p.execution_key);
-    const expected = doc.executions?.[S]?.results ?? { tests: [] };
-    const mismatches = back ? compare(expected, back) : [{ what: "esecuzione non trovata nell'ALM" }];
-    out.push({ scope: S, execution_key: p.execution_key, ok: mismatches.length === 0, tests: expected.tests.length, mismatches });
+  if (scopes.length) {
+    if (typeof c.adapter.getExecution !== "function") throw new XrayError(1, "l'adattatore non legge le esecuzioni");
+    await c.adapter.authenticate();
+    for (const [S, p] of scopes) {
+      const back = await c.adapter.getExecution(p.execution_key);
+      const expected = doc.executions?.[S]?.results ?? { tests: [] };
+      const mismatches = back ? compare(expected, back) : [{ what: "esecuzione non trovata nell'ALM" }];
+      out.push({ scope: S, execution_key: p.execution_key, ok: mismatches.length === 0, tests: expected.tests.length, mismatches });
+    }
   }
-  return { run, ok: out.every((x) => x.ok), executions: out };
+  return { run, ok: out.every((x) => x.ok), complete: queued.length === 0, executions: out, queued,
+    ...(queued.length ? { note: `in coda offline, non ancora verificabili: ${queued.map((q) => `${q.scope} (${q.entries})`).join(", ")} — retry-queued quando Jira/Xray tornano raggiungibili, poi verify` } : {}),
+    ...(warnings.length ? { warnings } : {}) };
 }
 
 const HELP = `uso: node scripts/xray/verify.mjs --run <RUN> [--scope S] [--customer C] [--workspace <dir>] [--json] [--help]
@@ -58,7 +68,9 @@ const HELP = `uso: node scripts/xray/verify.mjs --run <RUN> [--scope S] [--custo
 Rilegge le Test Execution pubblicate del run e le confronta col payload del dossier: stati e numero di evidenze per
 passo. Sola lettura.
 
-Exit code: 0 coerente · 1 argomenti o nulla di pubblicato · 2 errore di sistema · 3 differenze.`;
+Gli scope ancora in coda offline (Jira giù) sono riportati in "queued" (complete: false), non sono un errore.
+
+Exit code: 0 coerente (anche con scope in coda) · 1 argomenti o nulla di pubblicato né in coda · 2 errore di sistema · 3 differenze.`;
 
 export async function run(argv, env = process.env) {
   const { opts } = parseArgs(argv);
@@ -68,7 +80,7 @@ export async function run(argv, env = process.env) {
     if (!opts.run) throw new XrayError(1, "richiesto --run <RUN>");
     const c = await xrayContext(opts, env);
     const r = await verify(c, { run: opts.run, scope: opts.scope ?? null });
-    console.log(asJson ? JSON.stringify({ ...r }) : r.executions.map((x) => `${x.scope} ${x.execution_key}: ${x.ok ? "coerente" : `${x.mismatches.length} differenze — ${x.mismatches.slice(0, 5).map((m) => `${m.test ?? ""} ${m.what}${m.expected !== undefined ? ` (atteso ${m.expected}, letto ${m.actual})` : ""}`).join("; ")}`}`).join("\n"));
+    console.log(asJson ? JSON.stringify({ ...r }) : [...r.executions.map((x) => `${x.scope} ${x.execution_key}: ${x.ok ? "coerente" : `${x.mismatches.length} differenze — ${x.mismatches.slice(0, 5).map((m) => `${m.test ?? ""} ${m.what}${m.expected !== undefined ? ` (atteso ${m.expected}, letto ${m.actual})` : ""}`).join("; ")}`}`), ...(r.note ? [r.note] : [])].join("\n"));
     return r.ok ? 0 : 3;
   } catch (err) { return failWith(asJson, err); }
 }
