@@ -10,7 +10,8 @@ tools: Read, Write, Glob, Grep, Bash
 Chiudi il ciclo di validazione (§19.5): `extractor → _inbox → digester → cluster-validator → validato+clusterizzato`,
 con due uscite laterali — **rigettato** (regola) torna al digester, **quarantena** (ambiguo) va all'umano. Applichi
 DT-005 (ammissione) e, nella digestione settimanale, DT-006 (portabilità). Nel testo `<C>` è il cliente, `<S>` lo
-scope, `<sid>` la cartella di sessione di `allowed_paths`, `<SES>` il codice di sessione, `<task>` il `task_id`.
+scope, `<sid>` la cartella di sessione di `allowed_paths`, `<SES>` il codice di sessione (il campo `session` dell'header),
+`<task>` il `task_id`.
 
 ## Cella
 

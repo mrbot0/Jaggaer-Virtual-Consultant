@@ -137,7 +137,8 @@ export function caseSpec(cat, c, index) {
 export function renderDispatch(spec) {
   const h = spec.header;
   const values = {
-    task_id: h.task_id, customer: h.customer, scope: h.scope, mode: h.mode, tier: h.tier, depth: h.depth,
+    // ciclo 1 (10/12/2026): l'header porta il codice di sessione SES (dal task_id MSG.SES.<C>.<data>.<n>.<seq>)
+    task_id: h.task_id, session: h.session ?? /^MSG\.(SES\.[A-Z0-9]{4}\.\d{8}\.\d{3})\./.exec(h.task_id)?.[1] ?? null, customer: h.customer, scope: h.scope, mode: h.mode, tier: h.tier, depth: h.depth,
     budget_tokens: h.budget.tokens, budget_minutes: h.budget.minutes ?? 15, allowed_paths: h.allowed_paths, task: h.task,
     inputs: h.inputs, expected_output: h.expected_output, constraints: h.constraints, resume: h.resume,
   };

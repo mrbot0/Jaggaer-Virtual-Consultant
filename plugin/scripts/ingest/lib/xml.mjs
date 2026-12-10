@@ -12,6 +12,14 @@ const BOM = String.fromCharCode(0xfeff);
 export class XmlError extends Error { constructor(m) { super(m); this.name = "XmlError"; } }
 
 const ENT = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'", nbsp: String.fromCharCode(160) };
+// 10/12/2026 (ciclo 1): le e-mail HTML e le pagine salvate usano le entità nominate di HTML (&egrave; &agrave; &rsquo;
+// &euro; …), che restavano nel testo («il campo &egrave; obbligatorio»). Latin-1 (160–255, in ordine di codice) e le
+// tipografiche più comuni; un'entità sconosciuta resta com'è. Una sola passata: «&amp;egrave;» dà «&egrave;».
+"nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+  .split(" ").forEach((n, i) => { ENT[n] = String.fromCharCode(160 + i); });
+Object.assign(ENT, Object.fromEntries(Object.entries({ OElig: 338, oelig: 339, Scaron: 352, scaron: 353, Yuml: 376, ensp: 8194, emsp: 8195, thinsp: 8201, zwnj: 8204, zwj: 8205,
+  ndash: 8211, mdash: 8212, lsquo: 8216, rsquo: 8217, sbquo: 8218, ldquo: 8220, rdquo: 8221, bdquo: 8222, dagger: 8224, Dagger: 8225, bull: 8226, hellip: 8230,
+  permil: 8240, prime: 8242, lsaquo: 8249, rsaquo: 8250, euro: 8364, trade: 8482, larr: 8592, rarr: 8594, harr: 8596 }).map(([k, cp]) => [k, String.fromCharCode(cp)])));
 export function decodeEntities(s) {
   if (!s.includes("&")) return s;
   return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[A-Za-z]+);/g, (m, e) => {

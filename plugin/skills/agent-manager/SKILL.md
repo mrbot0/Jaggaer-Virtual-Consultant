@@ -126,9 +126,10 @@ attendi. Riferisci l'esito di ogni frase (lo registra approval-capture).
    (dichiarale in `action_class` o `actions`) più il 20 % (§29.10), dimensionato dalla profondità, mai oltre il
    residuo di sessione. Il budget non si alza: un compito che non ci sta si ridisegna.
 3. **Prompt** da `templates/agent-prompt.md`: header YAML in testa, poi il corpo del template. I campi che leggono i
-   guard e la console: `task_id`, `session` (il codice SES: `session.session_code` di `use show`; la lezione dell'agente lo cita in
-   `session:`), `customer`, `scope` (uguali a `session.json`: se lo scope del compito è un altro,
-   prima `/use scope`), `mode`, `tier`, `depth`, `budget: { tokens, minutes }` (il minore fra i tuoi minuti e il
+   guard e la console: `task_id`, `session` (il codice SES: `session.session_code` di `use show`, cioè di
+   `customers/<C>/.sessions/<sid>/session.json`; la lezione dell'agente lo cita in `session:` e l'agente lo passa a
+   `dt-eval --session`; `null` solo senza sessione di cliente), `customer`, `scope` (uguali a `session.json`: se lo
+   scope del compito è un altro, prima `/use scope`), `mode`, `tier`, `depth`, `budget: { tokens, minutes }` (il minore fra i tuoi minuti e il
    limite dell'utente), `allowed_paths`, `task`, `inputs`, `expected_output`, `constraints`, `resume`; per un nuovo
    dispatch dello stesso compito `reply_to`; per un handoff `kind: handoff`, `via: agent-manager`, `contract: <HND>`.
    Schema: `schemas/agent-prompt.schema.json`.

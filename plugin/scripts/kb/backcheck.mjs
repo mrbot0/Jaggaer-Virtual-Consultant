@@ -91,8 +91,12 @@ export function supportOf(claimText, unitTexts) {
   return { verdict, key_terms: words.length, found: found.length, ratio: Math.round(ratio * 100) / 100, codes, missing_codes };
 }
 
+// 10/12/2026 (ciclo 1, digestione reale ENEL): i tipi senza attributi attesi passavano il back-check con 0 affermazioni
+// (un INV con «si estende automaticamente dopo 90 giorni», mai detto dalla fonte, aveva esito «passa»). T0 produce
+// candidati INV e GLS: la loro affermazione centrale si rilegge come un attributo atteso.
+const CORE_CLAIMS = { INV: ["statement"], GLS: ["term"] };
 export function claimsOf(item) {
-  const expected = EXPECTED[item?.type] ?? [];
+  const expected = EXPECTED[item?.type] ?? CORE_CLAIMS[item?.type] ?? [];
   const perAttr = new Map();
   const general = [];
   for (const s of item?.sources ?? []) {
@@ -110,7 +114,14 @@ export function claimsOf(item) {
   }
   // 19/11/2026 (revisione di sicurezza): stessa normalizzazione degli attributi (prima /s+/ toglieva le «s» dal testo
   // libero); un'affermazione libera resta rigorosa: senza termini verificabili non è supportata (free)
-  for (const c of item?.claims ?? []) claims.push({ attribute: c.attribute ?? "claim", text: claimTextOf(String(c.text ?? "")), units: [].concat(c.units ?? []), derived: c.derived ?? null, free: true });
+  // 10/12/2026 (ciclo 1): un'affermazione libera senza `units` prende le unità che in sources[] dichiarano il suo
+  // attributo (o quelle senza attributo), come gli attributi strutturati; prima era «nessuna unità citata» e bloccava
+  // un'affermazione citata correttamente in sources[].attributes
+  for (const c of item?.claims ?? []) {
+    const attribute = c.attribute ?? "claim";
+    const own = [].concat(c.units ?? []);
+    claims.push({ attribute, text: claimTextOf(String(c.text ?? "")), units: own.length ? own : [...(perAttr.get(attribute) ?? general)], derived: c.derived ?? null, free: true });
+  }
   return claims;
 }
 

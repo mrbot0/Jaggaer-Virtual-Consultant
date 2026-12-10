@@ -148,14 +148,16 @@ function splitMessages(text) {
   const lines = text.split(/\r?\n/);
   const msgs = [];
   let cur = null;
-  let inHeaders = true;
+  let inHeaders = true, last = null;
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    if (cur && !inHeaders && SPLIT.test(l.trim())) { msgs.push(cur); cur = null; inHeaders = true; if (!/^(From|Da)\s*:/i.test(l.trim())) continue; }
-    if (!cur) cur = { headers: {}, body: [] };
+    if (cur && !inHeaders && SPLIT.test(l.trim())) { msgs.push(cur); cur = null; inHeaders = true; last = null; if (!/^(From|Da)\s*:/i.test(l.trim())) continue; }
+    if (!cur) { cur = { headers: {}, body: [] }; last = null; }
     const hm = inHeaders ? HDR.exec(l) : null;
-    if (hm) { cur.headers[hm[1].toLowerCase()] = hm[2].trim(); continue; }
-    if (inHeaders && /^\s+\S/.test(l) && Object.keys(cur.headers).length) continue;   // intestazione ripiegata
+    if (hm) { last = hm[1].toLowerCase(); cur.headers[last] = hm[2].trim(); continue; }
+    // intestazione ripiegata: la riga indentata continua il campo precedente (10/12/2026, ciclo 1: era scartata e
+    // l'«Oggetto:» di un messaggio citato su due righe perdeva la seconda parte)
+    if (inHeaders && /^\s+\S/.test(l) && Object.keys(cur.headers).length) { if (last) cur.headers[last] = `${cur.headers[last]} ${l.trim()}`.trim(); continue; }
     if (inHeaders && !l.trim() && Object.keys(cur.headers).length) { inHeaders = false; continue; }
     inHeaders = false;
     cur.body.push(l);

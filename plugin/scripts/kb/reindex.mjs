@@ -139,11 +139,14 @@ export function reindex(root, dbPath, { clustersDir = DEFAULT_CLUSTERS_DIR, reco
 }
 
 function reindexDb(db, root, { clustersDir, recompute }) {
-  const stats = { scanned: 0, upserted: 0, unchanged: 0, rescored: 0, deprecated: 0, invalid: 0, errors: [] };
+  // reread: file effettivamente riletti (gli altri sono saltati dal percorso incrementale)
+  const stats = { scanned: 0, upserted: 0, unchanged: 0, reread: 0, rescored: 0, deprecated: 0, invalid: 0, errors: [] };
   const trace = (file, code, error) => { if (stats.errors.length < MAX_ERRORS) stats.errors.push({ file: relative(root, file), code, error: String(error).slice(0, 300) }); };
   const seen = new Set();
   const get = db.prepare("select hash, confidence, updated_at from items where code=?");
-  const touchItem = db.prepare("update items set updated_at=? where code=?");
+  // 10/12/2026 (ciclo 1): la data del file vista dall'ultimo reindex sta in index_files, non in updated_at: a contenuto
+  // invariato updated_at resta la data dell'ultima modifica del contenuto (prima diventava la data della copia del workspace)
+  const noteFile = db.prepare("insert into index_files(path, code, mtime) values (?,?,?) on conflict(path) do update set code=excluded.code, mtime=excluded.mtime");
   const rescore = db.prepare("update items set confidence=@confidence, weight=@weight, quality=@quality where code=@code");
   const upsert = db.prepare(`insert into items(code,level,customer,scope,type,version,title,summary,facets,confidence,quality,weight,status,path,hash,updated_at,verified_at,release_ref)
     values (@code,@level,@customer,@scope,@type,@version,@title,@summary,@facets,@confidence,@quality,@weight,@status,@path,@hash,@updated_at,@verified_at,@release_ref)
@@ -169,13 +172,15 @@ function reindexDb(db, root, { clustersDir, recompute }) {
   const BATCH = 500;
   const files = [...walk(kbDir)];
   // 19/11/2026 (ciclo 5, segnalazione del coordinatore: reindex di AVVA, 12759 item invariati, ~140 s; learn digest-weekly
-  // oltre i 2 minuti del timeout di Bash): reindex incrementale. Un file con lo stesso percorso e la stessa data della sua
-  // riga (updated_at = mtime del file, come lo scrive l'upsert), con punteggio e modello dei campi già indicizzati e non
-  // deprecato, è invariato e NON si rilegge né si rianalizza. Un file con la data cambiata si rilegge: contenuto uguale ⇒
-  // la riga prende la data del file (la volta dopo si salta), contenuto diverso ⇒ upsert. --recompute rilegge tutto.
+  // oltre i 2 minuti del timeout di Bash): reindex incrementale. Un file con lo stesso percorso e la stessa data vista
+  // dall'ultimo reindex (index_files.mtime; per un DB precedente a 0010 updated_at), con punteggio e modello dei campi già
+  // indicizzati e non deprecato, è invariato e NON si rilegge né si rianalizza. Un file con la data cambiata si rilegge:
+  // contenuto uguale ⇒ si annota solo la nuova data in index_files (updated_at resta la data dell'ultima modifica del
+  // contenuto, 10/12/2026), contenuto diverso ⇒ upsert con updated_at = data del file. --recompute rilegge tutto.
   const iso = (ms) => new Date(ms).toISOString();
   const slash = (p) => String(p ?? "").split("\\").join("/");
   const indexed = new Map(db.prepare("select code, type, path, confidence, status, updated_at from items").all().map((r) => [slash(r.path), r]));
+  const fileSeen = new Map(db.prepare("select path, code, mtime from index_files").all().map((r) => [slash(r.path), r]));
   const fieldRow = db.prepare("select 1 from fields where code=?");
   const lineageRow = db.prepare("select 1 from field_lineage where source_code=? limit 1");
   const fieldModelReady = (r) => !FIELD_MODEL_TYPES.has(r.type) || !!(r.type === "FLD" ? fieldRow.get(r.code) : lineageRow.get(r.code));
@@ -183,12 +188,16 @@ function reindexDb(db, root, { clustersDir, recompute }) {
     const entries = [];
     for (const file of files.slice(b, b + BATCH)) {
       stats.scanned++;
-      const row = recompute ? null : indexed.get(slash(relative(root, file)));
+      const rel = slash(relative(root, file));
+      const row = recompute ? null : indexed.get(rel);
       if (row && row.confidence && row.status !== "deprecato" && row.code === codeOfFile(file)) {
         let mt = null;
         try { mt = statSync(file).mtimeMs; } catch { /* letto sotto */ }
-        if (mt !== null && row.updated_at === iso(mt) && fieldModelReady(row)) { seen.add(row.code); stats.unchanged++; continue; }
+        const known = fileSeen.get(rel);
+        const lastSeen = known && known.code === row.code ? known.mtime : row.updated_at;   // DB precedente a 0010: updated_at
+        if (mt !== null && lastSeen === iso(mt) && fieldModelReady(row)) { seen.add(row.code); stats.unchanged++; continue; }
       }
+      stats.reread++;
       const fileCode = codeOfFile(file);
       let text, obj;
       try { text = readFileSync(file, "utf8"); obj = YAML.parse(text); } catch (err) {
@@ -216,9 +225,9 @@ function reindexDb(db, root, { clustersDir, recompute }) {
         db.transaction(() => {
           const c = parseCode(obj.id); seen.add(obj.id);
           const prev = get.get(obj.id);
+          noteFile.run(slash(relative(root, file)), obj.id, iso(mtimeMs));
           if (prev?.hash === hash) {
             stats.unchanged++;
-            if (prev.updated_at !== iso(mtimeMs)) touchItem.run(iso(mtimeMs), obj.id);
             if (recompute || !prev.confidence) { rescore.run({ code: obj.id, ...scoreItem(obj, { docReliability, unitDoc }) }); stats.rescored++; }
             if (FIELD_MODEL_TYPES.has(obj.type) && needsFieldIndex(db, obj)) indexFieldModel(db, obj);   // DB precedente a 0004-fld
             return;
