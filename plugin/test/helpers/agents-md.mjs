@@ -55,6 +55,17 @@ export function agentFiles() {
   return out;
 }
 
+// perf-2 (punto 6, istruzioni più leggere): le procedure rare di un agente stanno in agent-references/<agente>/*.md, lette
+// su richiesta dal corpo (fuori da agents/, che Claude Code scandisce ricorsivamente come definizioni di agenti). I test
+// che verificano righe di comando, script, skill e frasi le leggono insieme al corpo dell'agente.
+export const AGENT_REFS_DIR = join(ROOT, "agent-references");
+export function agentRefs(name) {
+  const dir = join(AGENT_REFS_DIR, name);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => f.endsWith(".md")).sort().map((f) => ({ file: f, rel: `agent-references/${name}/${f}`, text: lf(readFileSync(join(dir, f), "utf8")) }));
+}
+export const withRefs = (name, body) => [body, ...agentRefs(name).map((r) => r.text)].join("\n");
+
 export function parseAgent(text) {
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(lf(text));
   if (!m) return { fm: null, body: lf(text) };

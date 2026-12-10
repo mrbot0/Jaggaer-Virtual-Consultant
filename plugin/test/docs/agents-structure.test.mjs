@@ -14,7 +14,8 @@ import { ROOT, cleanEnv } from "../helpers/hook-env.mjs";
 import { simpleArgv } from "../../hooks/lib/exact-argv.mjs";
 import { classify } from "../../hooks/lib/browser-tools.mjs";
 import { commandLines, renderLine } from "../helpers/commands.mjs";
-import { MAINTENANCE_AGENTS, LEAF_AGENTS, AGENTS_DIR, EXPECT, KB_READERS, ALM_PATTERN, WP10C_SKILLS, agentFiles, parseAgent, toolList, section, skillRefs, scriptRefs } from "../helpers/agents-md.mjs";
+import { readFileSync } from "node:fs";
+import { MAINTENANCE_AGENTS, LEAF_AGENTS, AGENTS_DIR, AGENT_REFS_DIR, EXPECT, KB_READERS, ALM_PATTERN, WP10C_SKILLS, agentFiles, agentRefs, withRefs, parseAgent, toolList, section, skillRefs, scriptRefs } from "../helpers/agents-md.mjs";
 
 const FORBIDDEN = ["Agent", "Task", "AskUserQuestion", "WebFetch", "WebSearch"];
 const agents = () => Object.entries(agentFiles()).map(([name, text]) => ({ name, text, ...parseAgent(text) }));
@@ -26,6 +27,27 @@ test("agents/: esattamente le 15 definizioni foglia, nessun agents/agent-manager
   const files = readdirSync(AGENTS_DIR).sort();
   assert.deepEqual(files, [...LEAF_AGENTS, ...MAINTENANCE_AGENTS].map((a) => `${a}.md`).sort());   // 28/10/2026: più i due agenti di manutenzione
   assert.ok(!existsSync(join(AGENTS_DIR, "agent-manager.md")));
+});
+
+// perf-2 (punto 6): riferimenti degli agenti in agent-references/<agente>/ (mai in agents/: Claude Code ne scandisce le
+// sottocartelle come agenti). Ogni riferimento è citato dal corpo del suo agente col percorso esatto da leggere, ogni
+// citazione esiste; testo semplice (niente frontmatter, niente blocchi ```yaml: il rapporto d'esempio resta nel corpo);
+// ≤ 400 righe come i references delle skill.
+test("agent-references/: cartelle di agenti esistenti, ogni file citato dal corpo col percorso esatto e ogni citazione esistente", () => {
+  if (!existsSync(AGENT_REFS_DIR)) return;
+  const all = [...LEAF_AGENTS, ...MAINTENANCE_AGENTS];
+  for (const d of readdirSync(AGENT_REFS_DIR)) assert.ok(all.includes(d), `agent-references/${d}: non è un agente`);
+  for (const name of all) {
+    const body = existsSync(join(AGENTS_DIR, `${name}.md`)) ? readFileSync(join(AGENTS_DIR, `${name}.md`), "utf8") : "";
+    const refs = agentRefs(name);
+    for (const r of refs) {
+      assert.ok(body.includes(`\${CLAUDE_PLUGIN_ROOT}/${r.rel}`), `${name}: ${r.rel} non citato dal corpo`);
+      assert.ok(!r.text.startsWith("---"), `${r.rel}: niente frontmatter`);
+      assert.doesNotMatch(r.text, /```ya?ml/, `${r.rel}: niente blocchi yaml`);
+      assert.ok(r.text.split("\n").length <= 400, `${r.rel}: oltre 400 righe`);
+    }
+    for (const m of body.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/(agent-references\/[^\s`)]+\.md)/g)) assert.ok(existsSync(join(AGENT_REFS_DIR, "..", m[1])), `${name}: ${m[1]} citato ma assente`);
+  }
 });
 
 test("frontmatter: name = file, description, model e strumenti esattamente per la tabella di §44.2; mai Agent/AskUserQuestion/WebFetch", () => {
@@ -99,7 +121,8 @@ test("skill citate: solo le 26 di WP10c (nomi esatti)", () => {
 
 test("script citati: esistono, sono nel perimetro del ruolo, righe semplici senza JSON in linea (ruling 6)", () => {
   const bad = [];
-  for (const { name, body } of agents()) {
+  for (const { name, body: own } of agents()) {
+    const body = withRefs(name, own);   // perf-2: anche le righe dei riferimenti in agent-references/<agente>/
     const refs = scriptRefs(body);
     assert.ok(refs.length >= 2, `${name}: script citati`);
     for (const s of refs) {
@@ -119,7 +142,7 @@ test("script citati: esistono, sono nel perimetro del ruolo, righe semplici senz
 
 test("ogni script citato dagli agenti risponde a --help (exit 0)", () => {
   const scripts = new Set();
-  for (const { body } of agents()) for (const s of scriptRefs(body)) scripts.add(s);
+  for (const { name, body } of agents()) for (const s of scriptRefs(withRefs(name, body))) scripts.add(s);
   const failed = [];
   for (const s of scripts) {
     const r = spawnSync(process.execPath, [join(ROOT, s), "--help"], { env: cleanEnv(), encoding: "utf8", timeout: 30000 });

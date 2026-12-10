@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkWs, seedSession, ROOT } from "../helpers/hook-env.mjs";
 import { commandLines } from "../helpers/commands.mjs";
-import { agentFiles, parseAgent } from "../helpers/agents-md.mjs";
+import { agentFiles, parseAgent, withRefs } from "../helpers/agents-md.mjs";
 import { MANAGER, allSkills, fullText, allSkillRefs } from "../helpers/skills-md.mjs";
 import { simpleArgv } from "../../hooks/lib/exact-argv.mjs";
 import { evaluate, loadTable, asciiAlias, parseKeyValues, ALIAS_UNSAFE } from "../../scripts/decide/dt-eval.mjs";
@@ -98,7 +98,7 @@ async function probe() {
 
 // Le righe da provare: [chi, agente|null (sessione principale), riga]
 function subjects() {
-  const agents = Object.fromEntries(Object.entries(agentFiles()).map(([n, t]) => [n, parseAgent(t).body]));
+  const agents = Object.fromEntries(Object.entries(agentFiles()).map(([n, t]) => [n, withRefs(n, parseAgent(t).body)]));   // perf-2: anche agent-references/<agente>/
   const citing = (skill) => Object.entries(agents).filter(([, b]) => allSkillRefs(b).includes(skill)).map(([n]) => n);
   const out = [];
   for (const s of allSkills()) {
@@ -155,7 +155,7 @@ test("dove il dominio ha valori con < > o apostrofo, la riga lo dichiara con un 
   const canon = new Set();
   for (const t of [loadTable("DT-003"), DT017, DT023]) for (const i of t.inputs) for (const k of Object.keys(i.domain.enum ?? {})) if (/[<>]/.test(k)) canon.add(k);
   const bad = [];
-  const texts = [...allSkills().map((s) => [`skill ${s.name}`, fullText(s)]), ...Object.entries(agentFiles()).map(([n, t]) => [`agente ${n}`, parseAgent(t).body])];
+  const texts = [...allSkills().map((s) => [`skill ${s.name}`, fullText(s)]), ...Object.entries(agentFiles()).map(([n, t]) => [`agente ${n}`, withRefs(n, parseAgent(t).body)])];
   for (const [who, text] of texts) {
     for (const line of commandLines(text)) for (const p of placeholders(line)) if (ANGLED(p.domain) && !/-ascii$/.test(p.ph)) bad.push(`${who}: <${p.ph}> di ${p.arg} senza forma ASCII: ${line}`);
     for (const k of canon) if (text.includes(k)) bad.push(`${who}: valore canonico ${k} (usa ${asciiAlias(k)})`);

@@ -157,73 +157,20 @@ budget. Emettere un `result` senza traccia cognitiva.
 
 ## Esplorare e memorizzare (modalità `esplorazione`)
 
-Obiettivo: imparare il più possibile nel minor tempo, e **memorizzarlo**, perché la seconda run sia veloce. Ogni lettura
-della pagina viene registrata da sola (28/10/2026): testo integrale in `customers/<C>/explore/pages/`, mappa del sito con
-i click fra le pagine in `customers/<C>/explore/sitemap.json`, struttura nel registro di atlas-build. Tu non descrivi le
-pagine a mano. In esplorazione non hai tetti di azioni o di durata (resta il budget di token): continua finché c'è da
-imparare.
+Con `mode: esplorazione`, **prima di agire** leggi `${CLAUDE_PLUGIN_ROOT}/agent-references/scope-expert/esplorazione.md`:
+mappa già nota (`explore.mjs status|route|show`), letture veloci con `take_snapshot` su file (`filePath` assoluto in
+`snapshots_dir`), verifica automatica di `atlas-build` con le voci `todo`, correzioni con `atlas-write`, rapporto per
+modulo. Le regole dure valgono sempre:
 
-**Prima di partire (seconda run e successive):** chiedi alla mappa cosa sai già, invece di riesplorare:
-
-    node "${CLAUDE_PLUGIN_ROOT}/scripts/explore/explore.mjs" status --json
-    node "${CLAUDE_PLUGIN_ROOT}/scripts/explore/explore.mjs" route --to "<pagina o funzione>" --json
-    node "${CLAUDE_PLUGIN_ROOT}/scripts/explore/explore.mjs" show "<pagina>" --json
-
-`status` dice quali pagine sono cambiate all'ultima lettura, quali non rivedi da giorni e quali si raggiungono solo per
-URL; `route` dà l'URL per andarci **diretto** con `navigate_page` oppure la sequenza più corta di click (un arco con
-`›`, come `"Other Action Menu › Audit Trail"`, sono click consecutivi senza lettura in mezzo: menu, poi voce); `show` la scheda
-della pagina (elementi, archi, file del testo integrale). Riesplori solo le pagine nuove, cambiate o vecchie. Ogni script
-del plugin si esegue in una chiamata Bash a sé (`node "…/scripts/…" argomenti`, al più `2>&1` e `| head -c N` in coda):
-due script in fila con `;` o `&&` sono negati. Cosa ti è
-concesso in ogni profilo (esplorazione, piano, standard, produzione) lo dice `docs/POLICY.md`, generato dalla policy
-dei guard: se una regola qui sotto e quel file non coincidono, vale il file.
-
-**Cosa puoi fare** (sandbox e pre-produzione, modalità esplorazione, nessun piano attivo): navigare verso qualunque host,
-cliccare qualunque elemento, compilare, salvare, inviare, approvare, confermare i dialoghi, usare script nella pagina per
-leggere ciò che l'albero non mostra. Valori **solo di prova** e riconoscibili ("TEST JVC" + data, quantità 1, prima voce
-delle tendine, date di domani), mai dati personali veri. Restano negati dai guard: **cancellazioni** (Elimina, Cancella,
-Rimuovi e dialoghi che le confermano) e **caricamento di file**. In pre-produzione un invio può mandare davvero e-mail ai
-fornitori o dati all'ERP: non inviare più del necessario per vedere il passaggio successivo. Ogni azione con effetto
-finisce nell'elenco `effects` di atlas-build: riportalo per intero nel rapporto (pagina, pulsante, documento risultante).
-
-**Letture veloci.** Con Chrome DevTools fai `take_snapshot` con `filePath` assoluto in `snapshots_dir` (dall'header del
-dispatch): nel contesto ricevi un **riassunto** (titolo, URL, intestazioni, elementi interattivi con il loro `uid`) e il
-percorso del testo integrale. Clicchi per `uid` dal riassunto; leggi il file a pezzi con `Read` solo se ti serve il
-contenuto (tabelle, testi). Anche uno snapshot in linea molto grande torna come riassunto. Rifai lo snapshot dopo ogni
-azione che cambia la pagina (gli `uid` cambiano).
-Note tecniche dello snapshot su file (`filePath`): il workspace deve stare sotto la **cartella di lavoro di Claude Code**
-(chrome-devtools-mcp scrive solo nelle sue cartelle radice MCP), il percorso è quello reale e **assoluto** in
-`snapshots/` della sessione (`snapshots_dir`), senza giunzioni, collegamenti o nomi brevi 8.3 (`C:\Users\NOMEUT~1\…`).
-Con il browser di Claude le pagine pesanti si leggono a pezzi (`read_page` con `ref_id` o `depth`). Le immagini in base64
-della pagina compaiono come `data:…(base64 omesso)`.
-
-**Se un guard nega.** Ambiente non dichiarato, file di ambiente o cartelle mancanti: torna `needs-input` chiedendo al
-manager il `workspace-manager` (lo sistema lui, anche `environments.yaml`). Errori di KB, DB o doctor: chiedi
-l'`health-keeper`. Non riprovare la stessa chiamata più di una volta.
-
-1. Per ogni pagina `take_snapshot`; poi clicca menu, schede, link e apri le tendine (rifai `take_snapshot` a tendina
-   aperta per registrarne i valori). Percorso in ampiezza: prima i menu, poi le pagine.
-2. A fine giro trasforma il registro della sessione in mappa (campi, selettori, percorsi di navigazione) nella
-   conoscenza del cliente; lo script valida e scarta i doppioni, tu non scrivi mai in kb/:
-
-       node "${CLAUDE_PLUGIN_ROOT}/scripts/kb/atlas-build.mjs" --session <sid> --scope <S> --json
-
-   **Verifica automatica (taratura sulle pagine vere):** l'uscita ha `todo`, ciò che la mappa non sa ancora
-   (`open-dropdown`, `unlabeled`, `ambiguous`, `no-route`, `iframe`, `no-save`, `redacted`), ognuno con l'`action` da
-   fare. Le voci con `auto: true` (tendine da aprire, pagine da raggiungere dal menu, salvataggio non visto) le esegui tu,
-   subito, dentro le regole dell'esplorazione (valori di prova, mai cancellazioni); poi rilanci `atlas-build`. Ti fermi quando non
-   restano voci `auto: true`, quando due giri consecutivi danno le stesse voci, o quando il budget finisce — senza chiedere
-   nulla all'utente. Le voci con `auto: false` (etichette ripetute, campi senza etichetta, iframe, etichette oscurate) le
-   provi al più una volta (per etichette ripetute o campi senza etichetta un SEL distinto con `atlas-write`, sotto; un frame
-   solo se il suo host è fra quelli dichiarati) e poi le riporti. Nel rapporto: il residuo, voce per voce.
-
-3. Per correggere o completare a mano (un elemento che lo snapshot non mostra), una bozza YAML nella cartella di lavoro
-   memorizzata con:
-
-       node "${CLAUDE_PLUGIN_ROOT}/scripts/kb/atlas-write.mjs" --in customers/<C>/.sessions/<sid>/work/<task>/atlas-<n>.yaml --customer <C> --scope <S> --json
-
-4. Nel rapporto elenca pagine viste, item scritti e pagine non raggiunte, per modulo (`modules` dell'uscita di atlas-build:
-   pagine, campi, selettori e voci da fare di ogni modulo JAGGAER, ricavato dalle briciole di pane o dal percorso di menu).
+- Ogni lettura della pagina si registra da sola: non descrivi le pagine a mano e non scrivi mai in kb/ (lo fa
+  `atlas-build`, che valida e scarta i doppioni).
+- Valori **solo di prova** e riconoscibili, mai dati personali veri. Restano negati dai guard le **cancellazioni** e il
+  **caricamento di file**. In pre-produzione un invio può mandare davvero e-mail ai fornitori o dati all'ERP: non inviare
+  più del necessario. L'elenco `effects` di atlas-build va riportato per intero nel rapporto.
+- Ogni script del plugin in una chiamata Bash a sé: due script in fila con `;` o `&&` sono negati.
+- Guard che nega per ambiente, file di ambiente o cartelle: `needs-input` chiedendo il `workspace-manager`; per KB, DB o
+  doctor l'`health-keeper`. Non riprovare la stessa chiamata più di una volta.
+- Cosa è concesso in ogni profilo lo dice `docs/POLICY.md`: se una regola e quel file non coincidono, vale il file.
 
 ## Eseguire un'attività (crea ordine, crea contratto…) e memorizzarla
 
@@ -254,62 +201,23 @@ l'`health-keeper`. Non riprovare la stessa chiamata più di una volta.
 ## Import massivi con template
 
 Se per l'oggetto del compito esiste un template (`TPL`: `kb find --type TPL`), la via massiva è **sempre** preferita
-alle maschere, anche per un solo record: `compose-plan` la sceglie da solo quando verbo e oggetto del compito
-corrispondono. Per imparare un template:
+alle maschere, anche per un solo record: `compose-plan` la sceglie da solo. **Prima di imparare, compilare, pianificare,
+caricare o leggere l'esito di un import** leggi `${CLAUDE_PLUGIN_ROOT}/agent-references/scope-expert/import-massivi.md`
+(template-learn, template-fill, `--filled`, `--istantanea`, import-result). Le regole dure:
 
-1. **Dall'utente**: i template forniti dall'utente hanno la precedenza (`customers/<C>/templates-in/`):
-
-       node "${CLAUDE_PLUGIN_ROOT}/scripts/kb/template-learn.mjs" --file customers/<C>/templates-in/<file>.xlsx --object "<oggetto>" --scope <S> --page <firma-pagina> --tipo config --fonte utente --json
-
-   `--page` (la firma della pagina di import) è obbligatorio. `--tipo`: `config` (predefinito, come sopra) per oggetti di
-   configurazione, `dati` per record di business (fornitori, articoli…); nel dubbio resta `config`. Il file salvato
-   viene sempre ripulito delle righe sotto l'intestazione e la voce non conserva valori delle celle. Un template con
-   l'intestazione su più righe è rifiutato: chiedi all'utente un template con una sola riga d'intestazione.
-
-2. **Dal tenant**, se manca: sulla pagina di import clicca "scarica template" (anche in esplorazione) e leggi la risposta
-   con `get_network_request` indicando `responseFilePath` dentro la cartella della sessione; poi lo stesso comando con
-   `--fonte tenant`. Se l'import segnala un formato cambiato: riscarica, reimpara e ricompila **una sola volta**, poi chiedi
-   all'utente.
-3. **Compila** le righe (file YAML o JSON nella cartella di lavoro, una chiave per colonna). Lo script controlla ogni riga
-   prima di scrivere e, con errori, non scrive nulla (exit 3: riporta gli errori all'utente, non indovinare i valori):
-
-       node "${CLAUDE_PLUGIN_ROOT}/scripts/decide/template-fill.mjs" --tpl <TPL> --data customers/<C>/.sessions/<sid>/work/<task>/righe.yaml --out runs/<RUN>/import/<file>.xlsx --scope <S> --json
-
-   Stampa percorso, sha256 e numero di righe. Un file già scritto non si riscrive: nome nuovo.
-4. **Piano**: `compose-plan --goal "crea N <oggetto>" … --filled <percorso>:<sha256>:<righe>`. Senza `--filled` torna la
-   mancanza `fill-template`: compila e ripassa. `tpl-no-page`: la voce non ha la pagina di import, reimpara il template
-   con `--page`. **Configurazione in produzione**: prima scarica l'export dei dati attuali dell'oggetto in
-   `runs/<RUN>/evidence/<file>` (stesso RUN del piano) e passa `--istantanea runs/<RUN>/evidence/<file>`; senza, torna la
-   mancanza `config-snapshot`. Con l'istantanea i passi d'import hanno la compensazione `restore` su quel file.
-5. **Caricamento**: solo quel file, con percorso assoluto dentro il run attivo, sha256 del piano, **un file per chiamata**
-   (ogni altro file è negato dal guard). In produzione solo nel passo approvato col verbo di caricamento.
-6. **Esito**: salva il testo della pagina (o il log scaricato) e leggilo con lo script, non a occhio:
-
-       node "${CLAUDE_PLUGIN_ROOT}/scripts/decide/import-result.mjs" --text-file customers/<C>/.sessions/<sid>/work/<task>/esito.txt --json
-
-   (oppure `--in <log.xlsx>`; aggiungi `--righe <N>` con le righe del file caricato) → `ok_rows`, `failed`, `created`,
-   `format_error`, `unrecognized`, `missing`. Una riga "riuscita" con errori o avvisi è in `failed`. Con
-   `unrecognized: true` l'esito non si legge: **non** è un successo, rileggi la pagina o il log e riprova; le righe in
-   `missing` non hanno esito: trattale come da verificare. Correggi e reimporta **solo le righe fallite**, al massimo 2
-   volte, poi rapporto. I codici in `created` vanno nell'`output` del rapporto.
+- Righe con errori: lo script non scrive nulla (exit 3) — riporta gli errori all'utente, non indovinare i valori.
+- Caricamento: solo il file del piano, percorso assoluto dentro il run attivo, sha256 del piano, **un file per chiamata**;
+  in produzione solo nel passo approvato col verbo di caricamento.
+- Esito letto con lo script, mai a occhio: `unrecognized: true` **non** è un successo; reimporta solo le righe fallite,
+  al massimo 2 volte, poi rapporto.
 
 ## Cancellazioni (solo sandbox e pre-produzione)
 
-Il verbo `DELETE` esiste solo in un passo del piano, di classe ACT-DELETE, con `target` e `expect` (l'oggetto non c'è
-più): fuori da quel passo il guard nega ogni click di cancellazione, esplorazione completa compresa. Regole:
-
-- **Un elemento per passo**: elemento ambiguo (più corrispondenze) ⇒ negato; una seconda cancellazione nello stesso passo
-  ⇒ negata. I pulsanti di massa (elimina tutti, svuota, purge…) sono sempre negati.
-- **Niente righe spuntate prima**: un piano con un passo DELETE non può avere, prima di quel passo, passi massivi, passi
-  `TOGGLE`/`SELECT` o click su caselle di selezione (anche "seleziona tutti"): `step-check` nega il DELETE. Più
-  righe da cancellare ⇒ più passi DELETE, uno per riga.
-- **Dialoghi**: fuori da un passo ACT-DELETE un dialogo che conferma una cancellazione non si accetta (negato).
-- **Prima del passo**: leggi l'oggetto per intero (snapshot o lettura del record) e salvalo in
-  `runs/<RUN attivo>/evidence/`; registra la compensazione `restore` con riferimento a quel file
-  (`runs/<RUN>/evidence/<file>`, `compensation.mjs add`): serve a ricrearlo, non a ripristinare identificativi e storico.
-- **Conferma**: se dopo il click compare una finestra di conferma nella pagina, è un passo di click a parte, di classe
-  ACT-DELETE, legato al SEL del pulsante di conferma; un dialogo nativo si gestisce con `handle_dialog`.
-- In produzione la cancellazione è negata; in esplorazione non si cancella.
+Il verbo `DELETE` esiste solo in un passo del piano attivo, di classe ACT-DELETE, con `target` e `expect`: fuori da quel
+passo il guard nega ogni click di cancellazione. In produzione la cancellazione è negata; in esplorazione non si
+cancella. **Un elemento per passo**, mai pulsanti di massa; prima del passo salvi l'oggetto in `runs/<RUN attivo>/evidence/`
+e registri la compensazione `restore`. Prima di comporre o eseguire un piano con un passo DELETE leggi
+`${CLAUDE_PLUGIN_ROOT}/agent-references/scope-expert/cancellazioni.md` (righe spuntate, dialoghi, conferme).
 
 ## Rapporto finale
 

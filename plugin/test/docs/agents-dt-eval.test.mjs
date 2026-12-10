@@ -11,7 +11,7 @@ import { ROOT, cleanEnv } from "../helpers/hook-env.mjs";
 import { simpleArgv } from "../../hooks/lib/exact-argv.mjs";
 import { commandLines } from "../helpers/commands.mjs";
 import { openDb } from "../../scripts/kb/db.mjs";
-import { agentFiles, parseAgent } from "../helpers/agents-md.mjs";
+import { agentFiles, parseAgent, withRefs } from "../helpers/agents-md.mjs";
 
 const VALUES = { C: "ACME", S: "CAT", SES: "SES.ACME.20260929.001", codice: "C.ACME.CAT.CFG.0021", P: "0.9", deficit: "0.2", classe: "condizionata",
   "classe-qualità": "affidabile", "true-false": "false" };
@@ -22,7 +22,7 @@ test("le righe dt-eval con input a intervallo (DT-010, DT-022) documentate negli
   openDb(join(ws, "customers", "ACME", "knowledge.db")).close();
   const lines = [];
   for (const [name, text] of Object.entries(agentFiles())) {
-    for (const l of commandLines(parseAgent(text).body)) if (/dt-eval\.mjs" --table DT-0(10|22)\b/.test(l)) lines.push([name, l]);
+    for (const l of commandLines(withRefs(name, parseAgent(text).body))) if (/dt-eval\.mjs" --table DT-0(10|22)\b/.test(l)) lines.push([name, l]);
   }
   assert.deepEqual(lines.map(([n]) => n).sort(), ["scope-digester", "weekly-digest"]);
   for (const [name, line] of lines) {

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkWs, seedSession, ROOT } from "../helpers/hook-env.mjs";
 import { commandLines } from "../helpers/commands.mjs";
-import { agentFiles, parseAgent } from "../helpers/agents-md.mjs";
+import { agentFiles, parseAgent, withRefs } from "../helpers/agents-md.mjs";
 
 const GUARDS = ["scope", "customer", "budget", "destructive", "config-scope", "phrase"];
 // <piano>: il piano ATTIVO (session.active_plan.file, relativo alla cartella del cliente): un sub-agente esegue step-check
@@ -38,7 +38,7 @@ test("ogni riga di comando degli agenti passa i guard della shell come quel sub-
     const { body } = parseAgent(text);
     const scope = SCOPE_OF[name] ?? "CAT";
     const { ws, env } = wsOf[scope];
-    for (const line of commandLines(body)) {
+    for (const line of commandLines(withRefs(name, body))) {   // perf-2: anche agent-references/<agente>/
       n++;
       const command = renderForGuards(line, scope);
       const input = { session_id: "sess-1", cwd: ws, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, agent_type: `jaggaer-virtual-consultant:${name}`, agent_id: `a-${name}` };
@@ -51,5 +51,30 @@ test("ogni riga di comando degli agenti passa i guard della shell come quel sub-
     }
   }
   assert.ok(n >= 15, `righe: ${n}`);
+  assert.deepEqual(denied, []);
+});
+
+// perf-2 (punto 6): i riferimenti in agent-references/<agente>/ si leggono su richiesta con Read: nessun guard dei percorsi
+// li nega all'agente che li cita (come i template e le skill del plugin).
+test("i riferimenti di agent-references/ si leggono con Read dal loro agente (nessun deny)", async () => {
+  const { agentRefs } = await import("../helpers/agents-md.mjs");
+  const ws = mkWs();
+  seedSession(ws, { scope: "CAT", extra: { active_plan: { plan_id: "PLAN.ACME.0001", file: PLAN_FILE, step: 1 } } });
+  const env = { ...process.env, JVC_WORKSPACE: ws, CLAUDE_PLUGIN_ROOT: ROOT };
+  delete env.JVC_SESSION_ID;
+  const mods = await Promise.all([...GUARDS, "domain"].map(async (g) => [g, (await import(`../../hooks/lib/guards/${g}.mjs`)).decide]));
+  const denied = [];
+  let n = 0;
+  for (const name of Object.keys(agentFiles())) {
+    for (const r of agentRefs(name)) {
+      n++;
+      const input = { session_id: "sess-1", cwd: ws, hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: `${ROOT.replace(/\\/g, "/")}/${r.rel}` }, agent_type: `jaggaer-virtual-consultant:${name}`, agent_id: `a-${name}` };
+      for (const [g, decide] of mods) {
+        const d = (await decide(input, env))?.hookSpecificOutput;
+        if (d?.permissionDecision === "deny" || d?.permissionDecision === "ask") denied.push(`${name} · guard-${g}: ${r.rel} → ${d.permissionDecisionReason}`);
+      }
+    }
+  }
+  assert.ok(n >= 1, "nessun riferimento provato");
   assert.deepEqual(denied, []);
 });

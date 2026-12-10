@@ -24,6 +24,7 @@ function walk(dir, pred, out = []) {
 const md = (p) => p.endsWith(".md");
 export const DOCS = [
   ...walk(join(ROOT, "agents"), md),
+  ...walk(join(ROOT, "agent-references"), md),   // perf-2: procedure rare degli agenti, lette su richiesta
   ...walk(join(ROOT, "commands"), md),
   ...walk(join(ROOT, "skills"), md),
   join(ROOT, "docs", "MANUAL.md"),
