@@ -11,7 +11,19 @@
 //     - intestazioni su due righe (riga 1 con celle unite orizzontali o vuote sopra una riga 2 di testo)
 //       → avviso e intestazione composta "Gruppo / Colonna"; table.header_rows = 2.
 // Limiti: le formule valgono il valore in cache (<v>); le date restano numeri seriali di Excel.
+//
+// 10/12/2026 (perf-4, punto 8a): fogli e shared strings si leggono A FLUSSO (zip.stream: inflateRaw a pezzi da 1 MB,
+// mai l'XML intero in memoria) con le stesse scansioni lineari, rese sicure sui confini dei pezzi (si elaborano le righe
+// complete, il resto passa al pezzo dopo; StringDecoder per i caratteri multibyte spezzati): i fogli ENEL con una voce
+// oltre 64 MB (fino a 630 MB) non finiscono più nel residuo. Tetto di righe per i fogli con la voce oltre 64 MB
+// (LIMITS.maxFullEntryBytes; quelli entro restano interi e identici a prima, fino a maxCells) di LIMITS.maxRows, 20.000
+// righe con contenuto, intestazione compresa: sotto il tetto il foglio resta intero; oltre, si conservano le
+// prime LIMITS.headRows righe (10.000) e un campione sistematico delle successive (1 riga ogni `stride`, il passo
+// raddoppia quando il campione è pieno: deterministico, memoria limitata); il campione si riduce anche per restare entro
+// maxCells. Il documento lo dichiara: table.rows_total (righe di dati del foglio), table.sample { method, head, stride,
+// rows_kept, rows_total, coverage } e un avviso per foglio; le celle unite valgono solo nella parte iniziale intera.
 // CLI: node scripts/ingest/parse-xlsx.mjs --in <file.xlsx> [--id <id>] [--out <file.json>] [--json]
+import { StringDecoder } from "node:string_decoder";
 import { openZip, ZipError } from "./lib/zip.mjs";
 import { parseXml, kids, kid, find, textOf, attr, decodeEntities } from "./lib/xml.mjs";
 import { newDoc, newSection, finishDoc, oneLine, ParseError, sha256 } from "./lib/parsed.mjs";
@@ -59,21 +71,41 @@ function attrsOf(s) {
   return o;
 }
 
+// Testo UTF-8 di una voce, a pezzi: i caratteri multibyte spezzati fra due pezzi li ricompone StringDecoder; BOM tolto.
+const BOM_RE = /^﻿/;
+function* entryText(zip, path, chunkBytes) {
+  const dec = new StringDecoder("utf8");
+  let first = true;
+  const out = (s) => { if (first && s) { first = false; return s.replace(BOM_RE, ""); } return s; };
+  for (const chunk of zip.stream(path, { chunkBytes })) { const s = out(dec.write(chunk)); if (s) yield s; }
+  const s = out(dec.end());
+  if (s) yield s;
+}
+
+// Scansione incrementale di elementi completi (RegExp globale che esige la chiusura): si elaborano le corrispondenze del
+// testo accumulato e si conserva il resto dopo l'ultima (un elemento incompleto non corrisponde finché non arriva la sua
+// chiusura). Stesse corrispondenze della scansione sul testo intero.
+function scanComplete(re, text, onMatch) {
+  re.lastIndex = 0;
+  let end = 0, m;
+  while ((m = re.exec(text))) { onMatch(m); end = re.lastIndex; }
+  return text.slice(end);
+}
+
 // stringa condivisa: il testo dei <t> (diretto o dei run <r>), senza la fonetica <rPh>
-function sharedStrings(zip) {
+function sharedStrings(zip, limits = LIMITS) {
   if (!zip.has("xl/sharedStrings.xml")) return [];
-  const text = zip.text("xl/sharedStrings.xml");
   const out = [];
-  SI_RE.lastIndex = 0;
-  let m;
-  while ((m = SI_RE.exec(text))) {
+  const one = (m) => {
     const body = (m[1] ?? "").replace(RPH_RE, "");
     let s = "";
     T_RE.lastIndex = 0;
     let t;
     while ((t = T_RE.exec(body))) s += decodeEntities(t[1] ?? "");
     out.push(s);
-  }
+  };
+  let rest = "";
+  for (const s of entryText(zip, "xl/sharedStrings.xml", limits.streamChunkBytes)) rest = scanComplete(SI_RE, rest + s, one);
   return out;
 }
 
@@ -95,54 +127,138 @@ function sheetTargets(zip) {
 
 // Giro 1 (I5): tetto di celle (lette e dell'area della tabella) e colonne; le aree unite sono ridotte all'area usata
 // (A1:XFD1048576 non si espande cella per cella). Oltre ⇒ ParseError, il file va al residuo.
-export const LIMITS = Object.freeze({ maxCells: 5000000, maxColumns: 16384 });
+// perf-4: maxRows/headRows (tetto di righe con contenuto per foglio e righe iniziali sempre conservate) e il pezzo della
+// lettura a flusso (streamChunkBytes, passabile per i test sui confini); maxPrePostBytes: la parte del foglio fuori da
+// sheetData (colonne, celle unite, convalide) resta in memoria per il DOM, entro questo tetto. maxFullEntryBytes: il tetto
+// di righe vale solo per i fogli con la voce oltre questa dimensione (il vecchio limite della voce ZIP, 64 MB): quelli
+// entro, che si leggevano già interi, restano interi e identici (oltre maxCells: campione invece del residuo).
+export const LIMITS = Object.freeze({ maxCells: 5000000, maxColumns: 16384, maxRows: 20000, headRows: 10000, maxFullEntryBytes: 64 * 1024 * 1024, streamChunkBytes: 1024 * 1024, maxPrePostBytes: 64 * 1024 * 1024 });
 const cellsError = (n, max) => new ParseError(`foglio oltre ${max} celle (${n})`, { residue: "unsupported" });
 
+const HAS_VALUE_RE = new RegExp(`<${NS}v\\b[^>]*>(?!<)|<${NS}is\\b`);
+const unslice = (s) => (s.length > 12 ? (s + " ").slice(0, -1) : s);
+// valore di una cella (<c> con attributi `a` e contenuto `inner`) come nella lettura di sempre; null = cella vuota
+function cellValue(a, inner, strings) {
+  const t = a.t;
+  const vm = inner ? V_RE.exec(inner) : null;
+  const v = vm ? decodeEntities(vm[1]) : null;
+  if (t === "s") return v === null ? null : strings[Number(v)] ?? "";
+  if (t === "inlineStr") { const im = IS_RE.exec(inner); return im ? stripTags(im[1]) : null; }
+  if (t === "b") return v === null ? null : v === "1";
+  if (t === "str" || t === "e") return v;
+  if (v !== null) { const n = Number(v); return v !== "" && Number.isFinite(n) ? n : v; }
+  return null;
+}
+
 function readSheet(zip, path, strings, limits = LIMITS) {
-  let text = zip.text(path);
-  // sheetData si scandisce; il resto (mergeCells, dataValidations) va al DOM senza le righe
-  let data = "";
-  const sd = SHEETDATA_RE.exec(text);
-  if (sd && !sd[1]) {
-    const from = sd.index + sd[0].length;
-    const em = SHEETDATA_END_RE.exec(text.slice(from));
-    const to = em ? from + em.index : text.length;
-    data = text.slice(from, to);
-    text = text.slice(0, sd.index) + text.slice(em ? to + em[0].length : to);
-  }
-  const root = parseXml(text);
   const grid = [];
   let cells = 0;
-  ROW_RE.lastIndex = 0;
-  let rm;
-  while ((rm = ROW_RE.exec(data))) {
-    const r = Number(attrsOf(rm[1]).r ?? grid.length + 1) - 1;
-    const content = rm[2];
-    if (!content) continue;
-    let nextC = 0;
+  // campionamento (perf-4): righe con contenuto contate; oltre maxRows (o oltre maxCells dopo le righe iniziali) le righe
+  // dopo headRows passano al campione `tail` (passo `stride` che raddoppia), la griglia resta quella delle righe iniziali
+  const maxRows = (zip.size(path) ?? 0) > limits.maxFullEntryBytes ? limits.maxRows : Infinity;
+  const headRows = Math.max(1, Math.min(limits.headRows, maxRows));
+  const capRows = Math.max(0, maxRows - headRows);
+  let contentRows = 0;
+  const rowsIdx = [];
+  let sampling = false, headMax = -1, headCells = 0, width = 0, stride = 1, tailCells = 0;
+  let tail = [];
+  const overLimits = () => tail.length > capRows || headCells + tailCells > limits.maxCells || (headMax + 1 + tail.length) * width > limits.maxCells;
+  const enforce = () => {
+    while (tail.length && overLimits()) {
+      stride *= 2;
+      tail = tail.filter((x) => x.t % stride === 0);
+      tailCells = tail.reduce((a, x) => a + x.n, 0);
+    }
+  };
+  const startSampling = () => {
+    sampling = true;
+    headMax = Math.max(-1, ...rowsIdx.slice(0, headRows).filter(Number.isFinite));
+    for (let k = headRows; k < rowsIdx.length; k++) {
+      const ri = rowsIdx[k];
+      if (!(ri > headMax)) continue;   // righe fuori ordine nella parte iniziale: restano dove sono
+      const row = grid[ri];
+      if (row) { const n = row.filter((v) => v !== undefined).length; tail.push({ t: k - headRows, row, n }); tailCells += n; width = Math.max(width, row.length); delete grid[ri]; }
+    }
+    if (grid.length > headMax + 1) grid.length = headMax + 1;
+    for (const row of grid) if (row) { headCells += row.filter((v) => v !== undefined).length; width = Math.max(width, row.length); }
+    rowsIdx.length = 0;
+    enforce();
+  };
+  const onRow = (rowAttrs, content) => {
+    if (sampling) {
+      if (!content || !HAS_VALUE_RE.test(content)) return;
+      const t = contentRows++ - headRows;
+      if (t % stride) return;
+      const row = [];
+      let n = 0, nextC = 0;
+      CELL_RE.lastIndex = 0;
+      let cm;
+      while ((cm = CELL_RE.exec(content))) {
+        const a = attrsOf(cm[1]);
+        const c = (a.r ? cellRef(a.r)?.c : null) ?? nextC;
+        nextC = c + 1;
+        const val = cellValue(a, cm[2] ?? "", strings);
+        if (val === null || val === "" || c >= limits.maxColumns) continue;
+        // copia del testo: una sottostringa del pezzo letto lo terrebbe vivo (1 MB per riga campionata in tutto il foglio)
+        row[c] = typeof val === "string" ? unslice(oneLine(val)) : val;
+        n++;
+      }
+      if (!n) return;
+      tail.push({ t, row, n });
+      tailCells += n;
+      width = Math.max(width, row.length);
+      enforce();
+      return;
+    }
+    const r = Number(attrsOf(rowAttrs).r ?? grid.length + 1) - 1;
+    if (!content) return;
+    // contano le righe con almeno un valore: le righe di sole celle formattate (<c r="A5" s="3"/>, a volte un milione
+    // in fondo al foglio) non fanno scattare il campione né entrano nelle righe dichiarate
+    if (HAS_VALUE_RE.test(content)) { contentRows++; rowsIdx.push(r); }
+    let nextC = 0, over = false;
     CELL_RE.lastIndex = 0;
     let cm;
     while ((cm = CELL_RE.exec(content))) {
       const a = attrsOf(cm[1]);
       const pos = (a.r ? cellRef(a.r) : null) ?? { r, c: nextC };
       nextC = pos.c + 1;
-      const inner = cm[2] ?? "";
-      const t = a.t;
-      const vm = inner ? V_RE.exec(inner) : null;
-      const v = vm ? decodeEntities(vm[1]) : null;
-      let val = null;
-      if (t === "s") val = v === null ? null : strings[Number(v)] ?? "";
-      else if (t === "inlineStr") { const im = IS_RE.exec(inner); val = im ? stripTags(im[1]) : null; }
-      else if (t === "b") val = v === null ? null : v === "1";
-      else if (t === "str" || t === "e") val = v;
-      else if (v !== null) { const n = Number(v); val = v !== "" && Number.isFinite(n) ? n : v; }
+      const val = cellValue(a, cm[2] ?? "", strings);
       if (val === null || val === "") continue;
       if (pos.c >= limits.maxColumns) continue;
-      if (++cells > limits.maxCells) throw cellsError(cells, limits.maxCells);
+      if (++cells > limits.maxCells) { if (contentRows <= headRows) throw cellsError(cells, limits.maxCells); over = true; }
       (grid[pos.r] ??= [])[pos.c] = typeof val === "string" ? oneLine(val) : val;
     }
+    if (over || contentRows > maxRows) startSampling();
+  };
+  // lettura a flusso: prima di sheetData (pre), le righe complete di sheetData, dopo sheetData (post) — pre + post al DOM
+  // (celle unite, convalide) come prima, senza le righe
+  let pre = "", post = "", buf = "", state = 0, postDropped = false;   // 0 prima, 1 dentro, 2 dopo sheetData
+  const scanRows = (text) => scanComplete(ROW_RE, text, (m) => onRow(m[1], m[2]));
+  const keepPost = (s) => { if (postDropped) return; post += s; if (pre.length + post.length > limits.maxPrePostBytes) { postDropped = true; post = ""; } };
+  for (const s of entryText(zip, path, limits.streamChunkBytes)) {
+    if (state === 0) {
+      const from = Math.max(0, pre.length - 256);
+      pre += s;
+      SHEETDATA_RE.lastIndex = 0;
+      const sd = SHEETDATA_RE.exec(pre.slice(from));
+      if (!sd) { if (pre.length > limits.maxPrePostBytes) throw new ParseError(`foglio senza sheetData nei primi ${limits.maxPrePostBytes} byte`, { residue: "unsupported" }); continue; }
+      const at = from + sd.index;
+      const rest = pre.slice(at + sd[0].length);
+      if (sd[1]) { keepPost(pre.slice(at)); pre = pre.slice(0, at); state = 2; continue; }   // <sheetData/>: resta nel DOM come prima
+      pre = pre.slice(0, at);
+      state = 1;
+      buf = rest;
+    } else if (state === 1) buf += s;
+    else { keepPost(s); continue; }
+    const em = buf.includes("sheetData>") ? SHEETDATA_END_RE.exec(buf) : null;   // indexOf prima della RegExp: pezzo per pezzo costa
+    if (em) { scanRows(buf.slice(0, em.index)); keepPost(buf.slice(em.index + em[0].length)); buf = ""; state = 2; } else buf = scanRows(buf);
   }
-  const merges = find(root, "mergeCell").map((m) => rangeRef(attr(m, "ref"))).filter(Boolean);
+  if (state === 1) scanRows(buf);   // sheetData senza chiusura: le righe fino alla fine, come prima
+  const root = parseXml(pre + post);
+  if (sampling) { const base = headMax + 1; tail.forEach((x, k) => { grid[base + k] = x.row; }); }
+  let merges = find(root, "mergeCell").map((m) => rangeRef(attr(m, "ref"))).filter(Boolean);
+  // con il campione le celle unite valgono solo nella parte iniziale (le righe campionate non sono più alla loro posizione)
+  if (sampling) merges = merges.filter((m) => m.r1 <= headMax).map((m) => ({ ...m, r2: Math.min(m.r2, headMax) }));
   const usedRows = grid.length;
   const usedCols = Math.min(limits.maxColumns, grid.reduce((a, r) => Math.max(a, r?.length ?? 0), 0));
   if (usedRows * usedCols > limits.maxCells) throw cellsError(usedRows * usedCols, limits.maxCells);   // area usata (celle lontane)
@@ -163,7 +279,8 @@ function readSheet(zip, path, strings, limits = LIMITS) {
     const v = validations.find((x) => x.sqref === "" && x.formula === textOf(kid(dv, "formula1")).trim());
     if (v) v.sqref = textOf(kid(dv, "sqref")).trim();
   }
-  return { grid, merges, validations };
+  const sample = sampling ? { headMax, stride, contentRows, dropped: contentRows - Math.min(contentRows, headRows) - tail.length } : null;
+  return { grid, merges, validations, sample };
 }
 
 const isBlank = (v) => v === null || v === undefined || (typeof v === "string" && !v.trim());
@@ -198,7 +315,7 @@ function parseXlsxInner(buffer, { id, title, source = null, limits: lim = {} } =
   let zip;
   try { zip = openZip(buffer); } catch (e) { throw new ParseError(`archivio ZIP rifiutato: ${e.message}`, { residue: "unsupported" }); }
   if (!zip.has("xl/workbook.xml")) throw new ParseError("XLSX senza xl/workbook.xml", { residue: "unsupported" });
-  const strings = sharedStrings(zip);
+  const strings = sharedStrings(zip, limits);
   const sheets = sheetTargets(zip);
   const doc = newDoc({ id, title, format: "xlsx", source, parser: "parse-xlsx" });
   doc.meta.sha256 = sha256(buffer);
@@ -246,6 +363,16 @@ function parseXlsxInner(buffer, { id, title, source = null, limits: lim = {} } =
     // riga 1-based dell'intestazione nel foglio (spec 2026-10-06 §3.8: il template riparte da lì); assente = riga 1,
     // così i documenti con l'intestazione in prima riga (e i loro golden) restano identici
     if (first > 0) table.start_row = first + 1;
+    // perf-4: foglio campionato ⇒ righe di dati del foglio, campione e copertura dichiarati (e un avviso per foglio)
+    const sm = s.data.sample;
+    if (sm) {
+      const head = Math.max(0, Math.min(last, sm.headMax) - bodyStart + 1);
+      const total = body.length + sm.dropped;
+      const coverage = total ? Math.round((body.length / total) * 10000) / 10000 : 1;
+      table.rows_total = total;
+      table.sample = { method: "prime righe + campione sistematico", head, stride: sm.stride, rows_kept: body.length, rows_total: total, coverage };
+      doc.warnings.push(`foglio ${s.name}: ${total} righe di dati, conservate ${body.length} (le prime ${head} e un campione di 1 riga ogni ${sm.stride} delle successive): copertura ${(coverage * 100).toFixed(1).replace(".", ",")}%`);
+    }
     sec.tables.push(table);
   });
   return finishDoc(doc);

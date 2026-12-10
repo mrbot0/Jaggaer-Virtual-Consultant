@@ -344,15 +344,17 @@ function segmentTable(s, sec, t, ti, push, overflow) {
     return;
   }
   let body = rows;
+  // perf-4: un foglio che il parser ha già campionato (table.sample, oltre il tetto di righe) conta tutte le sue righe
+  const total = t.sample && Number.isInteger(t.rows_total) ? Math.max(rows.length, t.rows_total) : rows.length;
   if (rows.length > DATASET_ROWS) {
     body = rows.slice(0, MAX_TABLE_ROWS);
-    overflow.push({ section: s.path, table: ti, rows_total: rows.length, rows_sampled: body.length,
-      reason: `tabella-dataset di ${rows.length} righe: campione di ${body.length} righe, il resto (vocabolario/dati) resta nel documento normalizzato` });
+    overflow.push({ section: s.path, table: ti, rows_total: total, rows_sampled: body.length,
+      reason: `tabella-dataset di ${total} righe: campione di ${body.length} righe, il resto (vocabolario/dati) resta nel documento normalizzato${total > rows.length ? ` (in parte: il parser ne ha conservate ${rows.length})` : ""}` });
   }
   const blocks = chunkEven(body, MAX_TABLE_ROWS);
   blocks.forEach((b, bi) => {
     const text = [t.caption ? `Tabella: ${t.caption}` : null, headers.some((h) => String(h).trim()) ? `Colonne: ${headers.join(" | ")}` : null, ...b.map((r) => tableRowText(headers, r))].filter(Boolean).join("\n");
-    push(sec, { type: "tabella", text, table: { table: ti, headers, rows: b, block: bi + 1, blocks: blocks.length, ...(body !== rows ? { sample: true, rows_total: rows.length } : {}) } });
+    push(sec, { type: "tabella", text, table: { table: ti, headers, rows: b, block: bi + 1, blocks: blocks.length, ...(body !== rows ? { sample: true, rows_total: total } : {}) } });
   });
   if (!blocks.length && headers.some((h) => String(h).trim())) push(sec, { type: "tabella", text: `Colonne: ${headers.join(" | ")}`, table: { table: ti, headers, rows: [], block: 1, blocks: 1 } });
 }
