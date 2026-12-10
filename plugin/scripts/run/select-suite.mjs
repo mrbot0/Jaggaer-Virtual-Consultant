@@ -22,6 +22,7 @@ import { evaluate, loadTable } from "../decide/dt-eval.mjs";
 import { typeOf } from "../lib/kb-items.mjs";
 import { workspaceCustomer } from "./fixtures.mjs";
 import { confineInputs } from "../lib/text-file.mjs";
+import { releaseRefusal, readDelta, copyDeltaToRun } from "./release-delta.mjs";
 
 export class SuiteError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 export const SUITES = ["smoke", "full", "delta"];
@@ -63,6 +64,9 @@ export function priority(c, { table, changed = new Set(), coverage = new Map(), 
 
 export function selectSuite(ws, { customer, scope, suite, release = null, shadow = false, changed = null, now = new Date(), defects = null }) {
   if (!SUITES.includes(suite)) throw new SuiteError(1, `suite ${suite}: smoke · full · delta`);
+  // 10/12/2026 (ciclo 3): la release è una cartella (releases/<R>/): niente separatori né risalite (prima --release
+  // ../config leggeva customers/<C>/config/delta.yaml)
+  if (release !== null && release !== undefined) { const bad = releaseRefusal(release); if (bad) throw new SuiteError(1, bad); }
   let changedSet = new Set(changed ?? []);
   if (suite === "delta" && !changed) {
     const f = release ? join(ws, "customers", customer, "releases", release, "delta.yaml") : null;
@@ -97,6 +101,14 @@ export function writeManifest(ws, manifest) {
   const dir = join(ws, "customers", manifest.customer, "runs", manifest.run);
   if (existsSync(join(dir, "manifest.yaml"))) throw new SuiteError(1, `il run ${manifest.run} esiste già: un run per scope e per minuto (--at per un altro orario)`);
   mkdirSync(dir, { recursive: true });
+  // 10/12/2026 (ciclo 3): il delta della release va nel dossier del run, l'unico posto che failure-triage legge
+  // (runs/<RUN>/**); manifest.delta lo cita. Un delta illeggibile non ferma il run: resta in manifest.warnings.
+  if (manifest.release && !releaseRefusal(manifest.release)) {
+    try {
+      const d = readDelta(ws, manifest.customer, manifest.release);
+      if (d) manifest.delta = copyDeltaToRun(ws, manifest.customer, manifest.run, d);
+    } catch (err) { manifest.warnings = [...(manifest.warnings ?? []), `delta della release ${manifest.release} non copiato nel run: ${err?.message ?? err}`]; }
+  }
   writeFileAtomic(join(dir, "manifest.yaml"), YAML.stringify(manifest));
   return `runs/${manifest.run}/manifest.yaml`;
 }

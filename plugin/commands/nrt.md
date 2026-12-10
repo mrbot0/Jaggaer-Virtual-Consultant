@@ -17,6 +17,13 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
 
       node "${CLAUDE_PLUGIN_ROOT}/scripts/run/select-suite.mjs" --suite delta --scope <S> --release <release> --dry-run --json
 
+  Il delta della release (`customers/<C>/releases/<release>/delta.yaml`) si genera, se manca, dai codici che l'utente
+  dichiara cambiati (note di rilascio) — scartati i codici malformati, segnalati quelli assenti dal kb; rieseguirlo unisce:
+
+      node "${CLAUDE_PLUGIN_ROOT}/scripts/run/release-delta.mjs" --release <release> --changed <codice,codice> --customer <C> --json
+
+  Al `run` con `--release` select-suite lo copia nel dossier (`runs/<RUN>/delta.yaml`), dove failure-triage lo legge.
+
   poi `Agent(scope-expert, sonnet)` in modalità nrt, uno per scope, compone il piano (casi, ordine DT-012, dati,
   compensazioni). **1 approvazione**: mostra il piano e chiedi conferma all'utente (una domanda, skill asking-the-user).
 - `run [--suite smoke|full|delta] [--scope <S>] [--dry-run]` — esecuzione guidata su Chrome, uno shard per scope:
@@ -70,7 +77,8 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
       node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/retry-queued.mjs" --customer <C> --json
 
   `--dry-run`: aggiungi `--dry-run` alla prima (solo il payload). Jira irraggiungibile ⇒ coda offline, exit 0: la run non
-  fallisce; più tardi `--retry-queued` (la terza). Exit 3 con `failed`: quegli scope non sono pubblicati (motivo
+  fallisce; più tardi `--retry-queued` (la terza). La verifica (la seconda) verifica gli scope pubblicati e riporta quelli
+  ancora in coda in `queued` con `complete: false`, exit 0: dillo all'utente e riesegui verify dopo il retry. Exit 3 con `failed`: quegli scope non sono pubblicati (motivo
   nell'esito dello scope), gli altri sì — riportalo e, corretta la causa, ripeti la prima con `--scope <S>`. Le
   credenziali restano nelle variabili d'ambiente: mai stamparle.
 - `report [<RUN>]` — report di test (RPT, §29.8): verdetto per scope, fallimenti con classificazione e azione:
