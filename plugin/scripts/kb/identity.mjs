@@ -55,6 +55,6 @@ export function identityMissing(db, { doc, missing } = {}) {
   if (!IDENTITY_BLOCKS.includes(missing)) throw new InvalidInputError(`--missing: uno dei blocchi ${IDENTITY_BLOCKS.join(", ")}`);
   if (!doc) throw new InvalidInputError("--missing richiede --doc <documento>");
   const rows = db.prepare(`select f.code, coalesce(f.label_it, f.label_en) as label, i.summary, f.identity from fields f join items i on i.code = f.code
-    where i.status <> 'deprecato' and (f.document = ? or f.document = 'document.' || ?) order by f.section, f.code`).all(doc, doc);
+    where i.status <> 'deprecato' and (f.document = ? or f.document = 'document.' || ?) order by f.section, code_key(f.code)`).all(doc, doc);
   return rows.filter((r) => !covered(r.identity ? JSON.parse(r.identity)[missing] : null)).map(({ identity, ...rest }) => rest);
 }

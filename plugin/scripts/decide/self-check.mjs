@@ -149,7 +149,7 @@ export function selfCheck({ report, session = {}, audit = [], plan = null, lesso
     },
     6: () => {
       const traceSurprises = asList(trace.surprises);
-      const ctrOf = (x) => (typeof x === "string" ? (/(?:^|[^A-Z])((?:[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.)?CTR\.\d{4})/.exec(x)?.[1] ?? null) : x?.ctr ?? null);
+      const ctrOf = (x) => (typeof x === "string" ? (/(?:^|[^A-Z])((?:[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.)?CTR\.(?:\d{4}|[1-9]\d{4}))/.exec(x)?.[1] ?? null) : x?.ctr ?? null);
       const reasons = [];
       traceSurprises.forEach((x, i) => { if (!ctrOf(x)) reasons.push(`sorpresa ${typeof x === "string" ? x : x?.obs ?? i + 1} senza CTR`); });
       for (const s of asList(session.surprises)) {

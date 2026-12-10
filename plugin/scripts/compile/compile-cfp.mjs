@@ -40,7 +40,7 @@ import { confineInputs } from "../lib/text-file.mjs";
 export class CfpError extends Error { constructor(code, msg, extra = {}) { super(msg); this.code = code; Object.assign(this, extra); } }
 export const CHANGE_VERBS = new Set(["CHOOSE", "TOGGLE", "SAVE", "SUBMIT", "UPLOAD"]);
 const SAVE_VERBS = new Set(["SAVE", "SUBMIT"]);
-const CFP_CODE = /^[SC]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.CFP\.\d{4}$/;
+const CFP_CODE = /^[SC]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.CFP\.(?:\d{4}|[1-9]\d{4})$/;
 
 export function composeCfp(S, C = null) {
   const base = [...(S.steps ?? [])].sort((a, b) => a.n - b.n);
@@ -254,7 +254,7 @@ export function verifierCase(cfp, { customer, S = null, shape = "libresco", pers
   const c = {
     id, type: "NRT", title: `Verifica della configurazione ${std.title}`.slice(0, 140), scope, genre: "CFG", state: "candidate", ...(persona ? { persona } : {}),
     composition: { steps },
-    derivation: { from: [...new Set([...(cfp.derives_from ? [cfp.id] : []), std.id, ...(std.governs ?? [])])].filter((x) => /^[SCL]\..*\.(CFP|CFG)\.\d{4}$/.test(x)), risk_mode: "configurazione effettiva", rule: "§28.6: il campo compare, è obbligatorio quando dichiarato, accetta i valori dichiarati", strategy: "cfp" },
+    derivation: { from: [...new Set([...(cfp.derives_from ? [cfp.id] : []), std.id, ...(std.governs ?? [])])].filter((x) => /^[SCL]\..*\.(CFP|CFG)\.(?:\d{4}|[1-9]\d{4})$/.test(x)), risk_mode: "configurazione effettiva", rule: "§28.6: il campo compare, è obbligatorio quando dichiarato, accetta i valori dichiarati", strategy: "cfp" },
     boundary: { stop_at_step: steps.length, does_not_assert: [...(inPayload.length ? [] : ["la presenza del campo nel payload verso i sistemi esterni"]), ...unverifiable] },
     evidence: steps.filter((s) => s.verb === "SAVE" || s.verb === "READ").map((s) => ({ at: s.n, kind: "assertion" })),
     epistemic_at_generation: { shape, subject: std.governs?.[0] ?? std.id },
@@ -268,7 +268,7 @@ export function verifierCase(cfp, { customer, S = null, shape = "libresco", pers
 
 function readCfp(ws, ref, customer) {
   if (!ref) return null;
-  if (/^[SC]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.CFP\.\d{4}$/.test(ref)) { const it = loadItem(ws, ref, customer); if (!it) throw new CfpError(1, `${ref} non trovata nella knowledge base`); return it; }
+  if (/^[SC]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.CFP\.(?:\d{4}|[1-9]\d{4})$/.test(ref)) { const it = loadItem(ws, ref, customer); if (!it) throw new CfpError(1, `${ref} non trovata nella knowledge base`); return it; }
   return YAML.parse(readFileSync(resolvePath(ref), "utf8"));
 }
 

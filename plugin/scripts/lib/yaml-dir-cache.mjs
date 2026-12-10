@@ -14,16 +14,34 @@ import { writeFileAtomic } from "../../hooks/lib/fsx.mjs";
 const VERSION = 1;
 
 // → [{ file, value }] nell'ordine di readdirSync (solo *.yaml), value = proiezione | null
-export function readYamlDirCached(ws, dir, kind, project) {
+//
+// trustMs (10/12/2026, punto 9 del piano velocità/stabilità): lettura incrementale. Su Windows lo stat di ogni file costa
+// 0,3–0,9 ms (filtri del file system): sui 9860 SEL di AVVA ADM 3–9 s a ogni lettura di pagina di observe-append, anche
+// con la cache. Con trustMs > 0, se dall'ultima verifica completa (meno di trustMs fa) la cartella ha gli stessi file
+// (stessi nomi da readdir) e lo stesso mtime (cambia a ogni creazione, cancellazione e rinomina, quindi anche a ogni
+// sostituzione atomica), le voci si prendono dalla cache senza uno stat per file. Ogni altra situazione ⇒ verifica
+// completa come prima (stat di ogni file), che registra mtime della cartella e ora della verifica.
+// Unico caso non visto subito: un file riscritto sul posto (stesso nome, senza rinomina) da fuori dal plugin; si vede alla
+// verifica successiva, al più dopo trustMs. Gli script del plugin che riscrivono un item sul posto (lifecycle: facets.F12,
+// superseded_by, promoted_to) non toccano i campi proiettati dall'Atlas. trustMs = 0 (predefinito) ⇒ sempre la verifica
+// completa: chi scrive (atlas-build) resta esatto.
+export function readYamlDirCached(ws, dir, kind, project, { trustMs = 0, now = Date.now() } = {}) {
+  let dirMtime = null;
+  if (trustMs > 0) { try { dirMtime = statSync(dir).mtimeMs; } catch { return []; } }   // prima di readdir
   let files;
   try { files = readdirSync(dir).filter((f) => f.endsWith(".yaml")); } catch { return []; }
   const rel = relative(ws, dir).replace(/\\/g, "/");
   const cacheFile = join(ws, ".jvc", "cache", `${kind}-${createHash("sha256").update(rel).digest("hex").slice(0, 16)}.json`);
   let old = {};
+  let meta = {};
   try {
     const c = JSON.parse(readFileSync(cacheFile, "utf8"));
-    if (c?.v === VERSION && c.kind === kind && c.dir === rel && c.files && typeof c.files === "object") old = c.files;
+    if (c?.v === VERSION && c.kind === kind && c.dir === rel && c.files && typeof c.files === "object") { old = c.files; meta = c; }
   } catch { /* nessuna cache */ }
+  if (trustMs > 0 && dirMtime !== null && meta.dm === dirMtime && Number.isFinite(meta.vt) && now >= meta.vt && now - meta.vt < trustMs
+    && files.length === Object.keys(old).length && files.every((f) => Object.hasOwn(old, f))) {
+    return files.map((f) => ({ file: f, value: old[f].v }));
+  }
   const next = {};
   const out = [];
   let changed = false;
@@ -43,10 +61,11 @@ export function readYamlDirCached(ws, dir, kind, project) {
     changed = true;
   }
   if (!changed && Object.keys(old).length !== Object.keys(next).length) changed = true;   // file tolti
+  if (trustMs > 0) changed = true;   // si registra la verifica completa (mtime della cartella, ora d'inizio)
   if (changed) {
     try {
       mkdirSync(dirname(cacheFile), { recursive: true });
-      writeFileAtomic(cacheFile, JSON.stringify({ v: VERSION, kind, dir: rel, files: next }));
+      writeFileAtomic(cacheFile, JSON.stringify({ v: VERSION, kind, dir: rel, files: next, ...(trustMs > 0 ? { dm: dirMtime, vt: now } : {}) }));
     } catch { /* la cache è un'ottimizzazione */ }
   }
   return out;

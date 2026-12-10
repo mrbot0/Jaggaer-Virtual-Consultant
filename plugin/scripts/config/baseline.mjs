@@ -45,7 +45,7 @@ export function captureObjects(ws, customer, env, { input = null } = {}) {
   if (db) {
     try {
       let rows = [];
-      try { rows = db.prepare("select code, payload from observations order by code").all(); } catch (err) {
+      try { rows = db.prepare("select code, payload from observations order by code_key(code)").all(); } catch (err) {
         // tabella assente (DB senza OBS) = nessuna osservazione, come prima; ogni altro errore si traccia
         if (!/no such table:\s*observations/i.test(String(err?.message ?? ""))) errors.push(`osservazioni illeggibili (knowledge.db): ${String(err?.message ?? err).split("\n")[0].slice(0, 160)} — OBS escluse`);
         rows = [];

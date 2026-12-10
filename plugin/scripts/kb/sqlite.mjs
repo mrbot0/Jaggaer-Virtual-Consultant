@@ -12,6 +12,7 @@
 // in SQLite (node:sqlite li accende di suo). Numeri, mai BigInt: lastInsertRowid e changes di .run() sono number.
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
+import { codeSortKey } from "../lib/code-sort.mjs";
 
 const require = createRequire(import.meta.url);
 const SQLITE_WARNING = /\bSQLite\b/;
@@ -95,6 +96,9 @@ export default class Database {
     this.#name = path;
     const ms = Number.isFinite(Number(timeout)) ? Math.max(0, Math.trunc(Number(timeout))) : 5000;
     this.#db.exec(`PRAGMA busy_timeout = ${ms}`);
+    // 10/12/2026 (punto 5 del piano): code_key(codice) per ORDER BY numerico dei codici (SEQ a 4 o 5 cifre: 9999 prima di
+    // 10000). Solo nelle query, mai in viste, indici o trigger (il DB resta leggibile senza la funzione).
+    if (typeof this.#db.function === "function") this.#db.function("code_key", { deterministic: true }, codeSortKey);
   }
   get open() { return !this.#closed && this.#db.isOpen !== false; }
   get inTransaction() { return this.#depth > 0 || this.#db.isTransaction === true; }

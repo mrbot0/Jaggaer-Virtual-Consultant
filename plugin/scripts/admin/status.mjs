@@ -41,7 +41,7 @@ function lastDecisions(dbFile, n = 5) {
   if (!db) return [];
   try {
     return safe(() => db.prepare(`select d.code, d.table_code as tbl, d.outcome, d.strategy, d.at, o.result from decisions d left join outcomes o on o.decision_code = d.code
-      order by d.at desc, d.code desc limit ?`).all(n), []);
+      order by d.at desc, code_key(d.code) desc limit ?`).all(n), []);
   } finally { db.close(); }
 }
 

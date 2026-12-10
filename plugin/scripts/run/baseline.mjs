@@ -21,7 +21,7 @@ import { workspaceCustomer } from "./fixtures.mjs";
 import { confineInputs } from "../lib/text-file.mjs";
 
 export class BaselineError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
-const NRT_RE = /^NRT\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}$/;
+const NRT_RE = /^NRT\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})$/;
 const file = (ws, customer, caseId) => join(ws, "customers", customer, "tests", "baselines", `${caseId}.yaml`);
 
 export function loadBaseline(ws, customer, caseId) {

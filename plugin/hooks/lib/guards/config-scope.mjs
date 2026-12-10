@@ -83,7 +83,7 @@ export function governedObjects(step) {
 // verificata (giro 1, C1): observe-append (un oggetto, l'OBS che ha legato la pagina al SEL del passo) o kb snapshot
 // (un'OBS verificata sul DB per ogni oggetto). Un passo di sola area vale solo con una voce di observe-append per l'area
 // (scritta sulla pagina che mostra l'elemento del passo): uno snapshot di sola area di kb snapshot non registra stato.
-const OBS_CODE = /^L\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.OBS\.\d{4}$/;
+const OBS_CODE = /^L\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.OBS\.(?:\d{4}|[1-9]\d{4})$/;
 function observed(entry) {
   const objs = Array.isArray(entry?.objects) ? entry.objects : [];
   if (entry?.source === "observe-append") return typeof entry.obs === "string" && OBS_CODE.test(entry.obs) && objs.length <= 1;
@@ -206,7 +206,7 @@ function uploadRefusal(ctx, step, ap, a) {
 }
 
 const TARGETED = new Set(["input", "click", "upload"]);
-const SEL_CODE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.SEL\.\d{4}(\.v\d+)?$/;
+const SEL_CODE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.SEL\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
 // spec 2026-10-06 §3.8: un passo FILL con fields: [{ target, value }] compila più campi della pagina in una chiamata (fill_form).
 // L'insieme ammesso è l'elenco dei SEL di fields (tutti SEL dell'Atlas, senza ripetizioni, almeno uno); ogni ref della chiamata
 // deve legarsi a uno di essi e ciascun SEL di fields si lega al più UNA volta nella chiamata (due elementi dello stesso SEL,

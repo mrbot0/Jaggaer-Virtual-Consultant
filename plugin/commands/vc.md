@@ -58,10 +58,13 @@ argomenti, secondo la prima parola di `$ARGUMENTS`:
   chiamata). `plugin-root` giallo = la sostituzione di `${CLAUDE_PLUGIN_ROOT}` con il percorso letterale nei comandi non
   è ancora provata (nessun comando del plugin in audit: si riesegue dopo un altro comando) o non avviene (segnaposto
   rimasto nei comandi eseguiti: le operazioni a forma esatta — purge, retention, promozione — sono negate; manuale §58).
-  `plugin-version` giallo = il marketplace installato ha una versione più nuova di quella in uso (Claude Code tiene i
-  plugin in cache per versione): l'utente reinstalla il plugin da `/plugin` e riavvia Claude Code; giallo «non
-  verificabile» = marketplace o `integrity.json` non trovati; rosso = `plugin.json` e `integrity.json` discordi, si
-  reinstalla.
+  `plugin-version` rosso o giallo con «reinstalla il plugin» o «checkout» = il marketplace installato o il checkout del
+  plugin che contiene il workspace hanno una versione più nuova di quella in uso (rosso se manca una versione minore o
+  maggiore, giallo per una patch; Claude Code tiene i plugin in cache per versione): l'utente esegue i comandi del fix
+  (`claude plugin marketplace update <marketplace>`, `claude plugin update jaggaer-virtual-consultant@<marketplace>`) e
+  riavvia Claude Code; per sviluppare dal checkout, `claude --plugin-dir <checkout>/plugin` (manuale §55.2). Giallo «non
+  verificabile» = marketplace fermo da più di 7 giorni, marketplace o `integrity.json` non trovati; rosso «discordi» =
+  `plugin.json` e `integrity.json` discordi, si reinstalla.
 - `watch <SES.C.AAAAMMGG.NNN>` (sola lettura, anche da un'altra sessione):
 
       node "${CLAUDE_PLUGIN_ROOT}/scripts/admin/workflow.mjs" watch <codice> --json

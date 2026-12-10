@@ -6,8 +6,8 @@ function* walk(d) { for (const e of readdirSync(d, { withFileTypes: true })) { c
 // Esportate: guard-domain-boundary usa le stesse regole sul contenuto in scrittura.
 export const BOUNDARY_RULES = [
   { dir: "kb", re: /analysis\//, rule: "kb referenzia analysis/" },
-  { dir: "kb", re: /\b[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.(PAT|PBK|BRF|RUL)\.\d{4}\b|\b(INC|TICKET|PAT)-\d+/, rule: "kb cita un identificatore analitico" },
-  { dir: "analysis", re: /\bNRT\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}\b|\bNRT-[A-Z]+-\d+/, rule: "analysis referenzia un test" },
+  { dir: "kb", re: /\b[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.(PAT|PBK|BRF|RUL)\.(?:\d{4}|[1-9]\d{4})\b|\b(INC|TICKET|PAT)-\d+/, rule: "kb cita un identificatore analitico" },
+  { dir: "analysis", re: /\bNRT\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})\b|\bNRT-[A-Z]+-\d+/, rule: "analysis referenzia un test" },
 ];
 export function checkBoundary(root) {
   const out = [];

@@ -25,7 +25,7 @@ const SOURCE_WEIGHTS = YAML.parse(readFileSync(new URL("../../schemas/source-wei
 
 // WP09a (§19.7): se una fonte dell'item è un DOC profilato, il suo reliability.score è il peso di base
 // (il minimo fra i DOC profilati citati), in luogo del peso generico per origine.
-const DOC_CODE_RE = /^[SC]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.DOC\.\d{4}(?:\.v\d+)?$/;
+const DOC_CODE_RE = /^[SC]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.DOC\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?$/;
 // Giro 1 (M10): la digestione guidata cita UNITÀ (sources[].unit): unitDoc(codice) → DOC dell'unità (units.doc).
 export function profiledSourceScore(obj, docReliability, unitDoc = null) {
   if (!docReliability?.size) return null;
@@ -132,7 +132,7 @@ export function ensureClusters(db, { code = null, dir = DEFAULT_CLUSTERS_DIR } =
 // (file, codice, motivo; al più MAX_ERRORS voci) e il loro item già indicizzato NON si depreca (il file c'è ancora: va
 // corretto, non è sparito). Ogni file nel suo savepoint: un errore del DB su un file non annulla gli altri. Il DB si chiude.
 const MAX_ERRORS = 50;
-const codeOfFile = (file) => { const m = /([SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}(?:\.v\d+)?)\.ya?ml$/.exec(file); return m ? m[1] : null; };
+const codeOfFile = (file) => { const m = /([SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?)\.ya?ml$/.exec(file); return m ? m[1] : null; };
 export function reindex(root, dbPath, { clustersDir = DEFAULT_CLUSTERS_DIR, recompute = false } = {}) {
   const db = openDb(dbPath);
   try { return reindexDb(db, root, { clustersDir, recompute }); } finally { db.close(); }
@@ -159,7 +159,7 @@ function reindexDb(db, root, { clustersDir, recompute }) {
   // WP09a: affidabilità dei DOC profilati (doc_profiles, più i DOC in kb/ di questa scansione)
   const docReliability = new Map(db.prepare("select code, reliability from doc_profiles where reliability is not null").all().map((r) => [r.code, r.reliability]));
   for (const file of walk(kbDir)) {
-    if (!/\.DOC\.\d{4}(?:\.v\d+)?\.ya?ml$/.test(file)) continue;
+    if (!/\.DOC\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?\.ya?ml$/.test(file)) continue;
     try { const d = YAML.parse(readFileSync(file, "utf8")); if (d?.type === "DOC" && typeof d.reliability?.score === "number") docReliability.set(d.id, d.reliability.score); } catch { /* validato sotto */ }
   }
   // giro 1 (M10): le unità si indicizzano PRIMA degli item, così una fonte U.* risolve il suo DOC

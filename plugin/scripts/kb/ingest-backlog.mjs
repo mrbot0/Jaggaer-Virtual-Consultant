@@ -60,7 +60,7 @@ export function realized(db, code) {
   const own = new Set(db.prepare("select code from units where doc=?").all(code).map((r) => r.code));
   const hits = rows.filter((r) => JSON.parse(r.units ?? "[]").some((u) => own.has(u)));
   const subjects = new Set(hits.map((r) => r.subject_code));
-  const expectedAttrs = [...subjects].reduce((a, s) => a + (EXPECTED[/\.([A-Z]{3})\.\d{4}/.exec(s)?.[1]]?.length ?? 7), 0);
+  const expectedAttrs = [...subjects].reduce((a, s) => a + (EXPECTED[/\.([A-Z]{3})\.(?:\d{4}|[1-9]\d{4})/.exec(s)?.[1]]?.length ?? 7), 0);
   const cost = Math.max(1, p.units ?? 1) * (AVG_TIER[p.kind] ?? 1);
   return { code, answered: hits.length, subjects: subjects.size, expected_attributes: expectedAttrs, realized_gain: Math.round((hits.length * (p.reliability ?? 0.7) / cost) * 1e6) / 1e6 };
 }

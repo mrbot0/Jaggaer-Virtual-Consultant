@@ -131,7 +131,7 @@ export function stubDescriptor(int, { envType = "sandbox" } = {}) {
 const read = (f) => { const t = readFileSync(resolvePath(f), "utf8"); return /\.json$/i.test(f) ? JSON.parse(t) : YAML.parse(t); };
 function readInt(ws, ref, customer) {
   if (!ref) throw new IntegrationError(1, "richiesto --int <codice|file>");
-  if (/^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.INT\.\d{4}$/.test(ref)) { const it = loadItem(ws, ref, customer); if (!it) throw new IntegrationError(1, `${ref} non trovato`); return it; }
+  if (/^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.INT\.(?:\d{4}|[1-9]\d{4})$/.test(ref)) { const it = loadItem(ws, ref, customer); if (!it) throw new IntegrationError(1, `${ref} non trovato`); return it; }
   return read(ref);
 }
 const HELP = `uso: node scripts/run/integration.mjs diff --golden <file> --actual <file> [--int <codice|file>] [--json]
@@ -146,7 +146,7 @@ export function run(argv, env = process.env) {
   const asJson = !!opts.json;
   const [cmd] = positional;
   if (opts.help || !cmd) { console.log(HELP); return opts.help ? 0 : 1; }
-  { const bad = confineInputs(opts, ["golden","actual","int"], { env, skip: (n, v) => n === "int" && /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.INT\.\d{4}$/.test(v) }); if (bad) return fail(asJson, 1, bad); }
+  { const bad = confineInputs(opts, ["golden","actual","int"], { env, skip: (n, v) => n === "int" && /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.INT\.(?:\d{4}|[1-9]\d{4})$/.test(v) }); if (bad) return fail(asJson, 1, bad); }
   const { ws, customer } = workspaceCustomer(opts, env);
   try {
     if (cmd === "diff") {

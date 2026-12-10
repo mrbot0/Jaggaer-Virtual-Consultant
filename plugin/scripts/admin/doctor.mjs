@@ -15,7 +15,7 @@ import { parseArgs, fail } from "../lib/args.mjs";
 import { isMain } from "../lib/is-main.mjs";
 import { verifyPackage, devMode } from "../../hooks/lib/integrity.mjs";
 import { verifyChain } from "../../hooks/lib/audit.mjs";
-import { pluginVersionStatus } from "../../hooks/lib/plugin-version.mjs";
+import { pluginDrift } from "./plugin-drift.mjs";
 import { engine as sqliteEngine } from "../kb/sqlite.mjs";
 import { NETWORK_CATEGORIES, parseNetworkMd } from "../lib/network-md.mjs";
 
@@ -115,8 +115,11 @@ export function checkIntegrity(plugin, env) {
 
 // 29/10/2026 (punto 1 del piano): versione in uso vs integrity.json (rosso se discordi) e vs marketplace installato
 // (giallo se lì è più nuova: reinstallare); file assenti ⇒ giallo «non verificabile» (hooks/lib/plugin-version.mjs).
-export function checkPluginVersion(plugin, env = process.env) {
-  const v = pluginVersionStatus(plugin, env);
+// 10/12/2026 (punto 10 del piano velocità/stabilità, scripts/admin/plugin-drift.mjs): anche il checkout del plugin che
+// contiene il workspace; manca una versione minore o maggiore ⇒ rosso, una patch ⇒ giallo; marketplace fermo da più di
+// 7 giorni ⇒ giallo «non verificabile»; il fix riporta i comandi esatti di aggiornamento.
+export function checkPluginVersion(plugin, env = process.env, { ws = null, now = new Date() } = {}) {
+  const v = pluginDrift(plugin, { ws, env, now });
   return C("plugin-version", v.status, v.detail, v.fix ?? null);
 }
 
@@ -415,7 +418,7 @@ export async function runChecks({ ws, plugin = PLUGIN_ROOT, env = process.env, n
   checks.push(await safe("version", () => checkVersion(ws, plugin, custs)));
   const integrity = checkIntegrity(plugin, env);
   checks.push(integrity);
-  checks.push(await safe("plugin-version", () => checkPluginVersion(plugin, env)));
+  checks.push(await safe("plugin-version", () => checkPluginVersion(plugin, env, { ws, now })));
   const envDocs = {};
   const xrays = {};
   for (const c of custs) {

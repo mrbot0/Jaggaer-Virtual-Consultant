@@ -161,7 +161,7 @@ export function fields(db, { doc, mandatoryIn, company, chain, custom, reason, s
     args.push(chain, chain);
   }
   let rows = db.prepare(`select f.code, i.summary, f.document, f.section, f.technical_name, f.mandatory_kind, f.in_states, f.when_cond, f.by_role, f.unless_cond,
-    f.reason_kind, f.custom from fields f join items i on i.code = f.code where ${where.join(" and ")} order by f.document, f.section, f.code`).all(...args);
+    f.reason_kind, f.custom from fields f join items i on i.code = f.code where ${where.join(" and ")} order by f.document, f.section, code_key(f.code)`).all(...args);
   if (company) rows = rows.filter((r) => companyApplies(r.when_cond, company));
   let transform = new Map();
   if (chain) {

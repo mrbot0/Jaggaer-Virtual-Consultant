@@ -1,6 +1,6 @@
 // GENERATO da scripts/admin/build-deny-rules.mjs a partire da policy/deny-rules.yaml: non modificare.
 export default {
-  "sha256": "b9ffd7d3c661b36578a2cb00f05427bd2b36f454a4c54da2bf89bbc9525bc2f5",
+  "sha256": "442d0cfea8f9a312482bbc5b4eadb055f55eedc38c0ebe475e547e69b1228f0b",
   "version": 1,
   "sanctioned": [
     {
@@ -75,7 +75,7 @@ export default {
       },
       "positional": [
         "^promote$",
-        "^[CL]\\.[A-Z0-9]{4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.\\d{4}(\\.v\\d+)?$"
+        "^[CL]\\.[A-Z0-9]{4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$"
       ],
       "flags": {
         "--customer": "^[A-Z0-9]{4}$",
@@ -110,7 +110,7 @@ export default {
       },
       "positional": [
         "^promote$",
-        "^[CL]\\.[A-Z0-9]{4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.\\d{4}(\\.v\\d+)?$"
+        "^[CL]\\.[A-Z0-9]{4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$"
       ],
       "flags": {
         "--customer": "^[A-Z0-9]{4}$",
@@ -142,7 +142,7 @@ export default {
       "requires_if": {},
       "positional": [
         "^promote$",
-        "^[CL]\\.[A-Z0-9]{4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.\\d{4}(\\.v\\d+)?$"
+        "^[CL]\\.[A-Z0-9]{4}\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$"
       ],
       "flags": {
         "--customer": "^[A-Z0-9]{4}$",

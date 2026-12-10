@@ -45,7 +45,7 @@ export function pseudonymizer({ salt, customers = [], customerNames = [], people
     ...people.filter(Boolean).map((n) => ["person", String(n)]),
     ...suppliers.filter(Boolean).map((n) => ["supplier", String(n)]),
   ].filter(([, n]) => n.trim().length >= 3).sort((a, b) => byLength(a[1], b[1]));
-  const itemRe = codes.length ? new RegExp(`\\b[CL]\\.(?:${codes.map(escapeRe).join("|")})\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.\\d{4}(?:\\.v\\d+)?\\b`, "g") : null;
+  const itemRe = codes.length ? new RegExp(`\\b[CL]\\.(?:${codes.map(escapeRe).join("|")})\\.[A-Z0-9]{3}\\.[A-Z]{3}\\.(?:\\d{4}|[1-9]\\d{4})(?:\\.v\\d+)?\\b`, "g") : null;
   const custRe = codes.length ? new RegExp(`\\b(?:${codes.map(escapeRe).join("|")})\\b`, "g") : null;
   const text = (s) => {
     if (typeof s !== "string" || !s) return s;

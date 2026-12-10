@@ -1,7 +1,8 @@
 // 29/10/2026 (decisione dell'utente, punto 1 del piano): versioni e distribuzione. Claude Code tiene i plugin in cache per
 // versione, quindi la versione si alza a ogni rilascio e deve essere coerente fra plugin.json, package.json (e il suo
 // lockfile) e integrity.json, con la voce in CHANGELOG.md; doctor plugin-version è giallo se il marketplace installato ha
-// una versione più nuova, rosso se plugin.json e integrity.json non concordano, giallo «non verificabile» senza i file;
+// una versione più nuova (rosso se manca una minore o maggiore: punto 10 del 10/12/2026, test/admin/plugin-drift.test.mjs),
+// rosso se plugin.json e integrity.json non concordano, giallo «non verificabile» senza i file;
 // SessionStart riporta la versione in uso e l'avviso.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -56,11 +57,11 @@ test("compareVersions: ordine numerico, pre-release prima del rilascio, null se 
   assert.equal(compareVersions("f8c5e7a1dcb7", "0.2.0"), null);
 });
 
-test("doctor plugin-version: marketplace installato con una versione più nuova ⇒ giallo «reinstalla il plugin»", async () => {
+test("doctor plugin-version: marketplace installato con una versione maggiore più nuova ⇒ rosso «reinstalla il plugin» (dal 10/12/2026; una patch resta gialla)", async () => {
   const ws = demoWorkspace();
   for (const known of [true, false]) {
     const c = byId(await runChecks({ ws, plugin: ROOT, env: { ...DEMO_ENV, CLAUDE_CONFIG_DIR: fakeClaude("9.9.9", { known }) } }), "plugin-version");
-    assert.equal(c.status, "yellow", JSON.stringify(c));
+    assert.equal(c.status, "red", JSON.stringify(c));
     assert.match(c.detail, new RegExp(`reinstalla il plugin: la copia in uso è ${VERSION.replace(/\./g, "\\.")}, disponibile 9\\.9\\.9`));
     assert.match(c.fix, /jaggaer-virtual-consultant@jaggaer-vc/);
   }
@@ -105,6 +106,6 @@ test("SessionStart: riga con la versione del plugin in uso e, con un marketplace
   assert.doesNotMatch(ctxOf(ok), /plugin-version giallo/);
   const old = runHook("session-context", { session_id: "pv-2", source: "startup", cwd: ws }, env(fakeClaude("9.9.9")));
   assert.equal(old.status, 0, old.stderr);
-  assert.match(ctxOf(old), /Avviso \(doctor plugin-version giallo\): reinstalla il plugin: la copia in uso è .*, disponibile 9\.9\.9/);
+  assert.match(ctxOf(old).split("\n")[0], /ATTENZIONE: PLUGIN NON AGGIORNATO \(doctor plugin-version rosso\): reinstalla il plugin: la copia in uso è .*, disponibile 9\.9\.9/);
   assert.equal(old.stderr.trim(), "", "nessun avviso su stderr");
 });

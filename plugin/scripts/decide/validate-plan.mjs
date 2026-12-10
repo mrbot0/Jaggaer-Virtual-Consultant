@@ -29,7 +29,7 @@ const cache = new Map();
 export function loadCatalog(dir = DEFAULT_CATALOG_DIR) {
   if (cache.has(dir)) return cache.get(dir);
   const map = new Map();
-  for (const f of readdirSync(dir).filter((x) => /^S\.STD\.XSC\.ACT\.\d{4}\.ya?ml$/.test(x)).sort()) {
+  for (const f of readdirSync(dir).filter((x) => /^S\.STD\.XSC\.ACT\.(?:\d{4}|[1-9]\d{4})\.ya?ml$/.test(x)).sort()) {
     const it = YAML.parse(readFileSync(join(dir, f), "utf8"));
     if (it?.type === "ACT" && typeof it.code === "string") map.set(it.code, it);
   }

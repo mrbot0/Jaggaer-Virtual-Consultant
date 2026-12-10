@@ -33,7 +33,7 @@ import { readTextFile, confineInputs, inputBase } from "../lib/text-file.mjs";
 
 export const DEFECT_CLASSES = ["product-defect", "regression", "config-drift", "baseline-change"];
 const NOT_DEFECT = { "environment": "un errore d'ambiente (ERROR-ENVIRONMENT) non è mai un Defect (§29.9): retry, poi blocked", "test-defect": "un difetto del test si ripara (test-mechanic, PR di healing), non è un Defect del prodotto (§30.4)", "expected-change": "un cambiamento atteso aggiorna il test, non apre un Defect (§30.1)" };
-const CASE_RE = /^NRT\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.[A-Z]{3}\.\d{4}$/;
+const CASE_RE = /^NRT\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})$/;
 const KB_RULES = BOUNDARY_RULES.filter((r) => r.dir === "kb").map((r) => new RegExp(r.re.source, `${r.re.flags.replace("g", "")}i`));
 const MAX_STEPS = 12;
 

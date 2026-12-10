@@ -133,7 +133,7 @@
       "type": "array",
       "maxItems": 200,
       "description": "WP09b giro 2: anello delle ultime OBS scritte da observe-append in questa sessione (al più 200): { code, page_sig, ts, sha256 del payload scritto nel DB }. È la prova di autenticità di kb snapshot: una riga di observations del DB vale solo se coincide con una voce qui (session.json è protetto in scrittura, il DB no).",
-      "items": { "type": "object", "required": ["code", "ts", "sha256"], "properties": { "code": { "type": "string", "pattern": "^L\\.[A-Z0-9]{4}\\.[A-Z0-9]{3}\\.OBS\\.\\d{4}$" }, "page_sig": { "type": ["string", "null"] }, "ts": { "type": "string" }, "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } } }
+      "items": { "type": "object", "required": ["code", "ts", "sha256"], "properties": { "code": { "type": "string", "pattern": "^L\\.[A-Z0-9]{4}\\.[A-Z0-9]{3}\\.OBS\\.(?:\\d{4}|[1-9]\\d{4})$" }, "page_sig": { "type": ["string", "null"] }, "ts": { "type": "string" }, "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } } }
     },
     "snapshots": {
       "type": "array",

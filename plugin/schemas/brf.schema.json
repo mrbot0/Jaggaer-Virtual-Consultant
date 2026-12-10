@@ -63,7 +63,7 @@
             "properties": {
               "pattern": {
                 "type": "string",
-                "pattern": "^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.PAT\\.\\d{4}(\\.v\\d+)?$"
+                "pattern": "^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.PAT\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$"
               },
               "occurrences": {
                 "type": "integer",
@@ -84,7 +84,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.PBK\\.\\d{4}(\\.v\\d+)?$"
+            "pattern": "^[SC]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.PBK\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$"
           }
         },
         "text": {

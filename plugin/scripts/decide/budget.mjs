@@ -83,7 +83,7 @@ export function checkDocument({ used = 0, unitTokens = [] } = {}) {
 
 // Spreco a livello di report (§29.10): file dell'Atlas letti (Read nell'audit) il cui codice non compare nel
 // risultato: bastava il summary. → [codici]
-const CODE = /\b[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}(?:\.v\d+)?\b/;
+const CODE = /\b[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?\b/;
 export function filesOpenedUnused(audit = [], report = {}) {
   const cited = new Set(JSON.stringify(report ?? null).match(new RegExp(CODE.source, "g")) ?? []);
   const opened = [];

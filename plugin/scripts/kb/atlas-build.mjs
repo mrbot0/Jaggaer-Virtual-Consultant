@@ -7,6 +7,8 @@ import { readFileSync, readdirSync, existsSync, appendFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import YAML from "yaml";
 import { writeDraft, enrichField, scopeFields, AtlasWriteError } from "./atlas-write.mjs";
+import { openDb } from "./db.mjs";
+import { secretEnv } from "../chrome/redact.mjs";
 import { atlasIndex } from "../chrome/atlas.mjs";
 import { SCOPES } from "./codes.mjs";
 import { isSafeSessionId } from "../../hooks/lib/workspace.mjs";
@@ -235,7 +237,7 @@ function scopeItems(ws, customer, scope, dir) {
 }
 
 // Voce dell'Atlas (forma di atlasIndex) da un SEL già letto: stessi campi e stessi ripieghi sulle strategie.
-const SEL_CODE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.SEL\.\d{4}(\.v\d+)?$/;
+const SEL_CODE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.SEL\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
 const str = (v) => (v === null || v === undefined ? null : String(v));
 function atlasEntry(code, o) {
   const s = Array.isArray(o.strategies) ? o.strategies : [];
@@ -262,7 +264,7 @@ function selProjection(text) {
 }
 export function buildIndex(ws, customer, scope) {
   const selectors = [];
-  const atlas = atlasIndex(ws, null, scope);
+  const atlas = atlasIndex(ws, null, scope, { trustMs: 0 });   // chi scrive legge sempre con la verifica completa
   const d = join(ws, "customers", customer, "kb", "scopes", scope, "selectors");
   for (const { file, value: o } of readYamlDirCached(ws, d, "atlas-sel", selProjection)) {
     if (!o || typeof o !== "object") continue;
@@ -284,6 +286,16 @@ export function atlasBuild({ ws, customer, scope, sid }) {
   // moduli già memorizzati per pagina (dai SEL esistenti): una pagina raggiunta per un'altra strada non cambia modulo
   const knownModules = new Map(index.selectors.filter((s) => s.page && s.module).map((s) => [s.page, s.module]));
   const d = buildDrafts(readLog(file), { knownModules });
+  // 10/12/2026 (punto 9 del piano): una connessione al DB e un secretEnv per tutta la costruzione, condivisi da ogni bozza e
+  // arricchimento (prima uno per bozza: apertura, pragma e controllo dello schema ~460 volte, process.env riletto a ogni
+  // testo redatto). Ogni bozza resta nella sua transazione; la connessione si chiude alla fine, anche dopo un errore.
+  // Se il DB non si apre, ogni bozza riprova da sé e l'errore si traccia pagina per pagina come prima (mai un blocco qui).
+  let db = null;
+  try { db = openDb(join(ws, "customers", customer, "knowledge.db")); } catch { /* tracciato dalle bozze */ }
+  try { return buildWith({ ws, customer, scope, file, index, d, db, env: secretEnv() }); } finally { db?.close(); }
+}
+
+function buildWith({ ws, customer, scope, file, index, d, db, env }) {
   const written = [];
   const skipped = [];
   // 30/10/2026 (decisione dell'utente: «quando va in errore non si deve bloccare subito ma deve fare quello che può e
@@ -300,7 +312,7 @@ export function atlasBuild({ ws, customer, scope, sid }) {
     const out = { written: [], skipped: [], errors: [] };
     let any = false;
     for (let i = 0; i < items.length; i += DRAFT_MAX) {
-      const r = guard(sig, what, () => writeDraft({ ws, customer, scope, draft: { page: { signature: sig, title: d.pages.get(sig)?.title }, items: items.slice(i, i + DRAFT_MAX) }, tolerant: true, index }));
+      const r = guard(sig, what, () => writeDraft({ ws, customer, scope, draft: { page: { signature: sig, title: d.pages.get(sig)?.title }, items: items.slice(i, i + DRAFT_MAX) }, tolerant: true, index, db, env }));
       if (!r) continue;
       any = true;
       out.written.push(...r.written); out.skipped.push(...r.skipped); out.errors.push(...(r.errors ?? []));
@@ -313,9 +325,9 @@ export function atlasBuild({ ws, customer, scope, sid }) {
     if (!r) continue;
     add(r, sig);
     // un campo già memorizzato (sessione precedente) si arricchisce con ciò che questa sessione ha visto in più
-    for (const sk of r.skipped.filter((x) => x.type === "FLD" && /\.FLD\.\d{4}/.test(String(x.existing)))) {
+    for (const sk of r.skipped.filter((x) => x.type === "FLD" && /\.FLD\.(?:\d{4}|[1-9]\d{4})/.test(String(x.existing)))) {
       const it = items.find((i) => i.label === sk.label);
-      if (it && guard(sig, "FLD-arricchimento", () => enrichField({ ws, customer, scope, code: sk.existing, options: it.options ?? [], mandatory: it.mandatory, ambiguous: !!it.ambiguous }))) updated.push(sk.existing);
+      if (it && guard(sig, "FLD-arricchimento", () => enrichField({ ws, customer, scope, code: sk.existing, options: it.options ?? [], mandatory: it.mandatory, ambiguous: !!it.ambiguous, db, env }))) updated.push(sk.existing);
     }
   }
   // campi per etichetta e documento normalizzati, nell'ordine dell'elenco (stesso esito del filtro su tutti i campi per ogni SEL)
@@ -356,7 +368,7 @@ export function atlasBuild({ ws, customer, scope, sid }) {
     if (ok) flws.push({ type: "FLW", title, trigger: "navigazione", steps, ...(r.module ? { module: r.module } : {}) });
     else skipped.push({ type: "FLW", label: title, existing: "passo senza selettore" });
   }
-  for (let i = 0; i < flws.length; i += DRAFT_MAX) { const r = guard(null, "FLW", () => writeDraft({ ws, customer, scope, draft: { items: flws.slice(i, i + DRAFT_MAX) }, tolerant: true, index })); if (r) add(r); }
+  for (let i = 0; i < flws.length; i += DRAFT_MAX) { const r = guard(null, "FLW", () => writeDraft({ ws, customer, scope, draft: { items: flws.slice(i, i + DRAFT_MAX) }, tolerant: true, index, db, env })); if (r) add(r); }
   const todo = atlasTodo(d);
   if (errors.length) {
     try { appendFileSync(join(dirname(file), "build-errors.jsonl"), `${errors.map((e) => JSON.stringify({ ts: new Date().toISOString(), ...e })).join("\n")}\n`); } catch { /* la traccia resta nell'uscita */ }

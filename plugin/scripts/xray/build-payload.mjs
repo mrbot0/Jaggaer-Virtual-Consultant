@@ -36,7 +36,7 @@ import { XrayError, failWith, kv } from "./common.mjs";
 import { workspaceCustomer } from "../run/fixtures.mjs";
 import { confineInputs } from "../lib/text-file.mjs";
 
-const CASE_RE = /^NRT\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.[A-Z]{3}\.\d{4}$/;
+const CASE_RE = /^NRT\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})$/;
 const readYaml = (f) => { try { return YAML.parse(readFileSync(f, "utf8")); } catch { return null; } };
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
 

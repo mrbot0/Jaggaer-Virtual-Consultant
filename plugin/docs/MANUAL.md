@@ -144,13 +144,41 @@ impone da solo quanto segue. Ogni voce dice cosa fare.
 
 `doctor` verifica: versione di Node e dipendenze del plugin (`deps`, con il motore `node:sqlite`), versione del plugin e
 della conoscenza, integrità del pacchetto, versione del plugin in uso rispetto a `integrity.json` e al marketplace
-installato (`plugin-version`: giallo se il marketplace ha una versione più nuova — reinstallare il plugin e riavviare
-Claude Code, perché Claude Code tiene i plugin in cache per versione; rosso se `plugin.json` e `integrity.json` non
-concordano), DB apribili, `environments.yaml` valido (regole di produzione comprese), host raggiungibili e
+installato (`plugin-version`: se il marketplace o il checkout del plugin che contiene il workspace hanno una versione
+più nuova, rosso quando manca una versione minore o maggiore e giallo per una sola patch — aggiornare il plugin e
+riavviare Claude Code, perché Claude Code tiene i plugin in cache per versione; giallo «non verificabile» se il
+marketplace non si aggiorna da più di 7 giorni; rosso se `plugin.json` e `integrity.json` non concordano), DB apribili, `environments.yaml` valido (regole di produzione comprese), host raggiungibili e
 solo quelli (`--network`), credenziali presenti (solo i nomi, mai i valori), browser (sempre giallo: il plugin non può
 sondarlo, si verifica in sessione con `use env`), Jira raggiungibile o coda offline abilitata, compensazioni pendenti da
 sessioni precedenti, checklist di hardening, catena dell'audit, sostituzione di `${CLAUDE_PLUGIN_ROOT}`
 (`plugin-root`). Esito: verde; giallo = da verificare; rosso = non si lavora finché non è corretto (exit 3).
+
+**Plugin non aggiornato.** Claude Code aggiorna da solo un marketplace di terze parti solo se l'aggiornamento
+automatico è attivo (spento per impostazione predefinita); altrimenti la sua copia locale resta ferma e il controllo non
+vede le versioni nuove. Per questo `plugin-version` confronta la versione in uso anche con il checkout del plugin che
+contiene il workspace (`<repo>/plugin/.claude-plugin/plugin.json` quando il workspace è `<repo>/knowledge`) e segnala il
+marketplace fermo da più di 7 giorni. Con una versione più nuova certa il SessionStart mette l'avviso in testa al contesto
+e lo mostra all'utente, con i comandi:
+
+```
+claude plugin marketplace update jaggaer-vc
+claude plugin update jaggaer-virtual-consultant@jaggaer-vc     (con --scope project|local se installato così)
+poi riavviare Claude Code (o /reload-plugins nella sessione aperta)
+```
+
+L'aggiornamento automatico del marketplace si attiva da `/plugin` → Marketplaces → `jaggaer-vc`. Il marketplace porta
+solo ciò che è pubblicato sul suo ramo: una versione che esiste solo in un checkout non arriva con questi comandi.
+
+**Modalità di sviluppo (plugin da un checkout o da un worktree).** `claude --plugin-dir <checkout>/plugin` carica il
+plugin dalla cartella, sul posto, per la sola sessione avviata così; sostituisce in silenzio il plugin installato dal
+marketplace con lo stesso nome (id `jaggaer-virtual-consultant@inline`; solo il log di `--debug` lo registra). Va indicata la
+cartella `plugin/`, non la radice del repository (un `--plugin-dir` sulla radice di un marketplace non carica plugin).
+Le dipendenze non si installano da sole per una cartella caricata sul posto: `npm ci` nel checkout. Dopo ogni modifica
+del codice `node scripts/admin/integrity.mjs build`, altrimenti l'integrità fallisce e i guard negano. In alternativa la
+variabile `CLAUDE_CODE_PLUGIN_DIRS` (Claude Code v2.1.280 o successivo); le impostazioni gestite dell'organizzazione
+possono disattivare il flag. Fonti: documentazione di Claude Code, https://code.claude.com/docs/en/plugins/create.md
+(«Develop without a marketplace»), https://code.claude.com/docs/en/plugins/loading.md («Name conflicts», «When
+auto-update runs»), https://code.claude.com/docs/en/plugins/cli-reference.md.
 
 ### 55.3 Il primo cliente
 

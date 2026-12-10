@@ -15,7 +15,7 @@
     "evidence": {
       "type": "string",
       "description": "Un'evidenza cita almeno un codice: item (…OBS.0240), forma breve (OBS.0241), run/test/sessione (RUN.…, NRT.…, SES.…, EV-…).",
-      "pattern": "([A-Z]{3}\\.\\d{4})|((RUN|NRT|SES)\\.[A-Z0-9])|(EV-[A-Za-z0-9])"
+      "pattern": "([A-Z]{3}\\.(?:\\d{4}|[1-9]\\d{4}))|((RUN|NRT|SES)\\.[A-Z0-9])|(EV-[A-Za-z0-9])"
     },
     "hypothesis": {
       "type": "object",

@@ -239,9 +239,9 @@ export function run(argv, env = process.env) {
   const { opts, positional } = parseArgs(argv);
   const asJson = !!opts.json;
   if (opts.help) { console.log(HELP); return 0; }
-  const codes = [...(opts.check ? [opts.check] : []), ...positional.filter((p) => /\.CHK\.\d{4}$/.test(p))];
+  const codes = [...(opts.check ? [opts.check] : []), ...positional.filter((p) => /\.CHK\.(?:\d{4}|[1-9]\d{4})$/.test(p))];
   if (!opts.cluster && !codes.length) return fail(asJson, 1, "richiesto --cluster CL-CHK-nnn o --check <CHK>");
-  { const bad = confineInputs(opts, ["cfp", "probe"], { env, skip: (n, v) => n === "cfp" && /^[SC]\..*\.CFP\.\d{4}$/.test(v) }); if (bad) return fail(asJson, 1, bad); }
+  { const bad = confineInputs(opts, ["cfp", "probe"], { env, skip: (n, v) => n === "cfp" && /^[SC]\..*\.CFP\.(?:\d{4}|[1-9]\d{4})$/.test(v) }); if (bad) return fail(asJson, 1, bad); }
   if (typeof opts.plan === "string" && isAbsolute(opts.plan)) { const p = inputFile(opts.plan, { env }); if (p.error) return fail(asJson, 1, `--plan: ${p.error}`); }
   const ws = resolvePath(opts.workspace || env.JVC_WORKSPACE || env.CLAUDE_PROJECT_DIR || process.cwd());
   try {
@@ -254,7 +254,7 @@ export function run(argv, env = process.env) {
     const readYaml = (f) => YAML.parse(readFileSync(resolvePath(ws, f), "utf8"));
     // revisione finale: il piano (relativo alla cartella del cliente, o al workspace) sta nel workspace degli hook
     const plan = opts.plan ? (() => { const p = join(ws, "customers", customer, opts.plan); const c = inputFile(existsSync(p) ? p : opts.plan, { env }); if (c.error) throw new Error(`--plan: ${c.error}`); return JSON.parse(readFileSync(c.abs, "utf8")); })() : null;
-    const cfp = opts.cfp ? (/^[SC]\..*\.CFP\.\d{4}$/.test(opts.cfp) ? loadItem(ws, opts.cfp, customer) : readYaml(opts.cfp)) : null;
+    const cfp = opts.cfp ? (/^[SC]\..*\.CFP\.(?:\d{4}|[1-9]\d{4})$/.test(opts.cfp) ? loadItem(ws, opts.cfp, customer) : readYaml(opts.cfp)) : null;
     if (opts.cfp && !cfp) return fail(asJson, 1, `${opts.cfp} non trovata`);
     const m = runCode ? manifestCases(ws, customer, runCode) : { cases: null, errors: [] };
     const ctx = { ws, customer, session, run: runCode, plan, cfp, cases: m.cases, case_errors: m.errors, cost: opts.cost ?? 0, probe: opts.probe ? readYaml(opts.probe) : null, since: opts.since ?? null, now: new Date() };

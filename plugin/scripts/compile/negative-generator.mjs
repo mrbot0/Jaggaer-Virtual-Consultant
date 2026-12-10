@@ -42,7 +42,7 @@ import { workspaceCustomer } from "../run/fixtures.mjs";
 
 const asList = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]);
 const labelOf = (it) => it?.label?.it ?? it?.label?.en ?? it?.title ?? it?.id;
-const ERR_RE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.ERR\.\d{4}(\.v\d+)?$/;
+const ERR_RE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.ERR\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
 const errorsOf = (it) => [...new Set([...asList(it?.validation).map((v) => v?.message_ref), ...asList(it?.validations).map((v) => v?.message_ref)].filter((x) => ERR_RE.test(String(x ?? ""))))];
 
 export function deduce(item, { byId = new Map() } = {}) {
@@ -200,7 +200,7 @@ export function existingSeqs(ws, customer) {
   const out = {};
   if (!existsSync(base)) return out;
   for (const s of readdirSync(base)) for (const f of readdirSync(join(base, s))) {
-    const m = /^NRT\.[A-Z0-9]{4}\.([A-Z0-9]{3})\.([A-Z]{3})\.(\d{4})\.ya?ml$/.exec(f);
+    const m = /^NRT\.[A-Z0-9]{4}\.([A-Z0-9]{3})\.([A-Z]{3})\.(\d{4}|[1-9]\d{4})\.ya?ml$/.exec(f);
     if (m) out[`${m[1]}.${m[2]}`] = Math.max(out[`${m[1]}.${m[2]}`] ?? 0, Number(m[3]));
   }
   return out;

@@ -27,7 +27,7 @@ import { rootFromDb } from "../lib/root-from-db.mjs";
 
 export const SECTION_TITLES = ["Contesto", "Cosa ho tentato", "Cosa ho osservato", "Decisioni prese", "Esito", "Lezione",
   "Cosa NON generalizzerei", "Domande aperte"];
-export const ITEM_CODE_RE = /\b[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}(?:\.v\d+)?\b/g;
+export const ITEM_CODE_RE = /\b[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?\b/g;
 const RUN_CODE_RE = /\b(?:NRT|RUN|SES)\.([A-Z0-9]{3,4})\./g;
 const ANALYSIS_TYPES = new Set(["PAT", "PBK", "BRF", "RUL"]);
 const EMPTY_WORDS = /^(nessun[oa]?|niente|n\/?a|-|—|\.{3}|…|tbd|todo)\.?$/i;
@@ -125,7 +125,7 @@ export function validateLesson(lesson, { kbExists = () => true, sessionSurprises
   const surprisesCount = Number(sessionSurprises) || 0;
   if (surprisesCount > 0) {
     if ((fm.surprises ?? 0) < surprisesCount) add("non fondata", `la sessione ha registrato ${surprisesCount} sorprese, la lezione ne dichiara ${fm.surprises ?? 0}`);
-    if (!/\b(?:[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.)?(?:OBS|CTR)\.\d{4}\b/.test(s3)) add("non fondata", "la §3 non cita nessuna OBS/CTR delle sorprese di sessione");
+    if (!/\b(?:[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.)?(?:OBS|CTR)\.(?:\d{4}|[1-9]\d{4})\b/.test(s3)) add("non fondata", "la §3 non cita nessuna OBS/CTR delle sorprese di sessione");
   }
   const refuted = (Array.isArray(hypotheses) ? hypotheses : hypotheses?.hypotheses ?? []).filter((h) => h.status === "refuted");
   const narrative = `${s3}\n${l.sections?.[4] ?? ""}\n${l.sections?.[6] ?? ""}`;
@@ -203,7 +203,7 @@ function productLookup(root) {
     return pdb;
   };
   const has = (code) => {
-    const m = /^S\.[A-Z0-9]{3,4}\.([A-Z0-9]{3})\.([A-Z]{3})\.\d{4}(?:\.v\d+)?$/.exec(code);
+    const m = /^S\.[A-Z0-9]{3,4}\.([A-Z0-9]{3})\.([A-Z]{3})\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?$/.exec(code);
     if (!m) return false;
     for (const kb of kbs) {
       const dir = m[2] === "HND" ? join(kb, "handoffs") : join(kb, "scopes", m[1]);
@@ -222,7 +222,7 @@ export function kbExistsFromDb(db, root = null, { tables = ["items", "decisions"
   const inProduct = productLookup(root);
   const onDisk = (c) => {
     if (c.startsWith("S.") && inProduct(c)) return true;
-    const m = root ? /^[SCL]\.[A-Z0-9]{3,4}\.([A-Z0-9]{3})\.([A-Z]{3})\.\d{4}(?:\.v\d+)?$/.exec(c) : null;
+    const m = root ? /^[SCL]\.[A-Z0-9]{3,4}\.([A-Z0-9]{3})\.([A-Z]{3})\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?$/.exec(c) : null;
     if (!m) return false;
     if (m[2] === "LSN") return existsSync(join(root, "lessons", `${c}.md`));
     if (m[2] === "DEC") return existsSync(join(root, "decisions", `${c}.yaml`));
@@ -335,7 +335,7 @@ export function lessonSurpriseCount(ctx, fm, text = "") {
 const errLine = (e) => String(e?.message ?? e).split("\n")[0].slice(0, 200);
 export function validateLessons(db, root, { session, at = new Date().toISOString(), by = "lesson-validator" } = {}) {
   const dir = join(root, "lessons");
-  const files = existsSync(dir) ? readdirSync(dir).filter((f) => /^L\..*\.LSN\.\d{4}(\.v\d+)?\.md$/.test(f)).sort() : [];
+  const files = existsSync(dir) ? readdirSync(dir).filter((f) => /^L\..*\.LSN\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?\.md$/.test(f)).sort() : [];
   const failed = [];
   const parsed = [];
   for (const f of files) {

@@ -15,7 +15,7 @@ import { parseArgs, fail } from "../lib/args.mjs";
 
 export const RESULTS = ["confermata", "smentita", "parziale", "non-verificabile"];
 export const EXPIRE_AFTER_RELEASES = 2;
-const DEC_RE = /^L\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.DEC\.\d{4}(\.v\d+)?$/;
+const DEC_RE = /^L\.[A-Z0-9]{4}\.[A-Z0-9]{3}\.DEC\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
 
 export class OutcomeInputError extends Error { constructor(m) { super(m); this.name = "OutcomeInputError"; } }
 export class OutcomePolicyError extends Error { constructor(m) { super(m); this.name = "OutcomePolicyError"; } }
@@ -73,7 +73,7 @@ export function pending(db, { session } = {}) {
     left join decisions d on d.code = e.decision_code
     left join decision_context c on c.decision_code = e.decision_code
     left join outcomes o on o.decision_code = e.decision_code
-    where ${where.join(" and ")} order by e.decision_code`).all(...args);
+    where ${where.join(" and ")} order by code_key(e.decision_code)`).all(...args);
 }
 
 // releasesNow: release ordinate dalla più vecchia, l'ultima è la corrente (nomi o { name }).
@@ -111,7 +111,7 @@ export function listOutcomes(db, { session, since } = {}) {
   return db.prepare(`select o.decision_code as dec, o.result, o.verified_at, o.verified_by, o.evidence_code as evidence, o.note,
       d.table_code as "table", d.outcome, d.session
     from outcomes o left join decisions d on d.code = o.decision_code
-    where ${where.join(" and ")} order by o.decision_code`).all(...args);
+    where ${where.join(" and ")} order by code_key(o.decision_code)`).all(...args);
 }
 
 export const HELP = `uso: learn outcomes [--week | --session SES…] [--confirm <DEC> | --disprove <DEC> | --partial <DEC>]

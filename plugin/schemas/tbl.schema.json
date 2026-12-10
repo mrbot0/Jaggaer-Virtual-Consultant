@@ -85,7 +85,7 @@
             "properties": {
               "to": {
                 "type": "string",
-                "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.TBL\\.\\d{4}(\\.v\\d+)?$"
+                "pattern": "^[SCL]\\.[A-Z0-9]{3,4}\\.[A-Z0-9]{3}\\.TBL\\.(?:\\d{4}|[1-9]\\d{4})(\\.v\\d+)?$"
               },
               "on": {
                 "type": "string"

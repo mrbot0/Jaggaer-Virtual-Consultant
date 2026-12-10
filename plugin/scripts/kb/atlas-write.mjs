@@ -28,7 +28,7 @@ import { indexItemFile } from "./reindex.mjs";
 import { itemFile } from "../lib/kb-items.mjs";
 import { atlasIndex, atlasLabelIndex, roleCompatible } from "../chrome/atlas.mjs";
 import { normLabel } from "../chrome/snapshot-parse.mjs";
-import { redactText } from "../chrome/redact.mjs";
+import { redactText, secretEnv } from "../chrome/redact.mjs";
 import { EFFECT_LABEL } from "../../hooks/lib/guards/config-scope.mjs";
 import { confineInputs } from "../lib/text-file.mjs";
 import { parseArgs, fail } from "../lib/args.mjs";
@@ -43,13 +43,16 @@ const FIELD_TYPES = new Set(["text", "number", "date", "lookup", "list", "flag",
 const MANDATORY = new Set(["always", "conditional", "never", "undocumented"]);
 const today = () => new Date().toISOString().slice(0, 10);
 const clip = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
-const red = (s) => (typeof s === "string" ? redactText(s, { profile: "standard" }).text : s);
+// 10/12/2026 (punto 9 del piano): le variabili da segreto (secretEnv) si calcolano una volta per scrittura — da atlas-build
+// una volta per costruzione — e non a ogni testo redatto (process.env riletto per ogni etichetta, opzione e riga di esempio:
+// ~3 s su AVVA ADM). Stessa redazione: redactText considera solo quelle variabili.
+const redactor = (env) => (s) => (typeof s === "string" ? redactText(s, { profile: "standard", env }).text : s);
 
 function facets(f4) {
   return { F1: "osservazione-chrome", F4: f4, F5: "saas-core", F6: [], F7: "nessuno", F8: "specifica", F9: "ripetitiva", F10: "R0",
     F11: "deterministico", F12: "digerito", F13: { verified_at: today(), release: "osservata" }, F15: "empirica" };
 }
-function sourcesOf(draft) {
+function sourcesOf(draft, red) {
   const s = { kind: "esplorazione", observed_at: today() };
   if (draft.obs) s.obs = String(draft.obs);
   if (draft.page?.url) s.url = red(String(draft.page.url));
@@ -57,7 +60,7 @@ function sourcesOf(draft) {
   return [s];
 }
 
-function buildSel(it, draft) {
+function buildSel(it, draft, red) {
   const label = clip(it.label, 120);
   const role = String(it.role ?? "").toLowerCase();
   if (!label) throw E1("SEL senza label (il nome dell'elemento come appare nello snapshot)");
@@ -76,11 +79,11 @@ function buildSel(it, draft) {
     ...(draft.page?.signature ? { page: String(draft.page.signature) } : {}), ...(it.field ? { field: String(it.field) } : {}),
     ...(Array.isArray(it.columns) && it.columns.length ? { columns: it.columns.map((c) => clip(red(String(c)), 80)).filter(Boolean).slice(0, 100) } : {}),
     ...(Array.isArray(it.sample_rows) && it.sample_rows.length ? { sample_rows: it.sample_rows.slice(0, 20).map((r) => (Array.isArray(r) ? r : [r]).map((c) => clip(red(String(c)), 80))) } : {}),
-    facets: facets("comportamento-ui"), sources: sourcesOf(draft),
+    facets: facets("comportamento-ui"), sources: sourcesOf(draft, red),
   });
 }
 
-function buildFld(it, draft) {
+function buildFld(it, draft, red) {
   const label = clip(it.label, 120);
   if (!label) throw E1("FLD senza label");
   const ft = String(it.field_type ?? "text");
@@ -100,23 +103,23 @@ function buildFld(it, draft) {
     ...(it.technical_name ? { technical_name: String(it.technical_name) } : {}),
     mandatory: { kind: it.mandatory ?? "undocumented" },
     ...((it.ambiguous || options.length || extra.length) ? { notes: [it.ambiguous ? AMBIGUOUS_NOTE : null, ...extra, options.length ? `valori osservati: ${options.join(" · ")}` : null].filter(Boolean).join(" · ") } : {}),
-    facets: facets("struttura-dati"), sources: sourcesOf(draft),
+    facets: facets("struttura-dati"), sources: sourcesOf(draft, red),
   });
 }
 
 const PLAN_STEP_KEYS = ["n", "verb", "target", "check", "data", "wait_for", "expect", "risk", "action_class", "timeout_ms", "note"];
-function redData(d) {
+function redData(d, red) {
   if (typeof d === "string") return red(d);
   if (Array.isArray(d)) return d.map(redData);
-  if (d && typeof d === "object") return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, redData(v)]));
+  if (d && typeof d === "object") return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, redData(v, red)]));
   return d;
 }
-function buildFlw(it, draft) {
+function buildFlw(it, draft, red) {
   const title = clip(it.title, 140);
   if (title.length < 3) throw E1("FLW senza title (il nome del processo: crea ordine, crea contratto…)");
   if (!Array.isArray(it.steps) || !it.steps.length) throw E1(`FLW "${title}": nessun passo`);
   const steps = it.steps.map((s, i) => {
-    const o = Object.fromEntries(PLAN_STEP_KEYS.filter((k) => s[k] !== undefined).map((k) => [k, k === "data" ? redData(s[k]) : s[k]]));
+    const o = Object.fromEntries(PLAN_STEP_KEYS.filter((k) => s[k] !== undefined).map((k) => [k, k === "data" ? redData(s[k], red) : s[k]]));
     o.n = i + 1;
     return o;
   });
@@ -124,7 +127,7 @@ function buildFlw(it, draft) {
     id: code, type: "FLW", title, summary: clip(it.summary ?? `Procedura "${title}" (${steps.length} passi) ${draft.run ? `memorizzata dall'esecuzione riuscita ${draft.run}` : "osservata in esplorazione"}.`, 400),
     ...(it.document ? { document: String(it.document) } : {}), ...(it.trigger ? { trigger: String(it.trigger) } : {}),
     steps, ...(it.compensation ? { compensation: it.compensation } : {}), ...(it.module ? { module: clip(red(String(it.module)), 120) } : {}),
-    facets: facets("procedura"), sources: sourcesOf(draft),
+    facets: facets("procedura"), sources: sourcesOf(draft, red),
   });
 }
 
@@ -173,14 +176,19 @@ export function fldSummary(ft, label, document) {
 // rileggeva tutto l'Atlas (~47 s per lettura su quel disco) e, per ogni FLD, tutta la cartella dei campi ⇒ ore, e
 // atlas-build non finiva mai. Con l'indice si legge una volta sola; gli item scritti si aggiungono all'indice (le bozze
 // successive li vedono come doppioni, come prima rileggendo i file).
-export function writeDraft({ ws, customer, scope, draft, tolerant = false, index = null }) {
+// db, env (10/12/2026, punto 9 del piano): la connessione al knowledge.db del cliente e le variabili da segreto (secretEnv)
+// di chi scrive molte bozze di fila (atlas-build: una connessione e un secretEnv per costruzione, non uno per bozza —
+// ~6 s e ~3 s su AVVA ADM). La connessione resta del chiamante (qui non si chiude); ogni bozza ha la sua transazione come
+// prima. Senza, writeDraft apre e chiude la sua connessione e calcola secretEnv una volta.
+export function writeDraft({ ws, customer, scope, draft, tolerant = false, index = null, db: shared = null, env = null }) {
   if (!/^[A-Z0-9]{4}$/.test(String(customer ?? ""))) throw E1("--customer <C> (4 caratteri) obbligatorio");
   if (!SCOPES.has(scope)) throw E1(`scope non valido: ${scope}`);
   if (!existsSync(join(ws, "customers", customer))) throw E1(`il cliente ${customer} non esiste nel workspace`);
   const items = Array.isArray(draft?.items) ? draft.items : null;
   if (!items || !items.length) throw E1("la bozza non ha items");
   if (items.length > 300) throw E1("al più 300 item per bozza");
-  const atlas = index?.atlas ?? atlasIndex(ws, customer, scope);
+  const red = redactor(env ?? secretEnv());
+  const atlas = index?.atlas ?? atlasIndex(ws, customer, scope, { trustMs: 0 });   // chi scrive: verifica completa
   const builders = [];
   const skipped = [];
   const errors = [];
@@ -189,7 +197,7 @@ export function writeDraft({ ws, customer, scope, draft, tolerant = false, index
   for (const it of items) try {
     const type = String(it?.type ?? "").toUpperCase();
     if (type === "SEL") {
-      const b = buildSel(it, draft);
+      const b = buildSel(it, draft, red);
       const probe = { role: String(it.role).toLowerCase(), name: clip(it.label, 120) };
       // stesso esito di atlas.filter((a) => atlasMatch([a], probe)), dall'indice per etichetta (non un passaggio su tutto l'Atlas per SEL)
       const hits = (atlasLabelIndex(atlas).get(normLabel(probe.name)) ?? []).filter((a) => roleCompatible(a.role, probe.role));
@@ -198,7 +206,7 @@ export function writeDraft({ ws, customer, scope, draft, tolerant = false, index
       if (hit || seen.has(k)) { skipped.push({ type, label: probe.name, existing: hit?.code ?? "nella bozza" }); continue; }
       seen.add(k); builders.push({ type, label: probe.name, b });
     } else if (type === "FLD") {
-      const b = buildFld(it, draft);
+      const b = buildFld(it, draft, red);
       const doc = clip(it.document ?? draft.page?.title ?? "", 80);
       const mod = it.module ? clip(red(String(it.module)), 120) : null;   // confronto sul valore che si memorizza
       const ex = existingFld(ws, customer, scope, it.label, doc, mod, index?.fields ?? null);
@@ -206,10 +214,10 @@ export function writeDraft({ ws, customer, scope, draft, tolerant = false, index
       if (ex || seen.has(k)) { skipped.push({ type, label: clip(it.label, 120), existing: ex ?? "nella bozza" }); continue; }
       seen.add(k); builders.push({ type, label: clip(it.label, 120), b });
     } else if (type === "FLW") {
-      builders.push({ type, label: clip(it.title, 140), b: buildFlw(it, draft) });
+      builders.push({ type, label: clip(it.title, 140), b: buildFlw(it, draft, red) });
     } else throw E1(`tipo non ammesso nella bozza: ${it?.type} (SEL, FLD, FLW)`);
   } catch (err) { fail(it, err); }
-  const db = openDb(join(ws, "customers", customer, "knowledge.db"));
+  const db = shared ?? openDb(join(ws, "customers", customer, "knowledge.db"));
   try {
     const one = ({ type, label, b }) => {
       const key = { level: "C", customer, scope, type };
@@ -241,15 +249,15 @@ export function writeDraft({ ws, customer, scope, draft, tolerant = false, index
       else if (type === "FLW" && Array.isArray(index.flows)) index.flows.push(obj);
     }
     return { written: written.map(({ code, type, label }) => ({ code, type, label })), skipped, errors };
-  } finally { db.close(); }
+  } finally { if (!shared) db.close(); }
 }
 
 // Un FLD già memorizzato si arricchisce (sessioni successive dell'esplorazione): opzioni unite, obbligo "always" se visto.
 // Validato e reindicizzato come un item nuovo; mai altri campi. → true se il file è cambiato
-export function enrichField({ ws, customer, scope, code, options = [], mandatory = null, ambiguous = false }) {
+export function enrichField({ ws, customer, scope, code, options = [], mandatory = null, ambiguous = false, db: shared = null, env = null }) {
   // seconda revisione: solo un FLD del cliente attivo e dello scope, nel file che porta il suo codice
   if (!/^[A-Z0-9]{4}$/.test(String(customer)) || !SCOPES.has(scope)) return false;
-  if (!new RegExp("^C\\." + customer + "\\." + scope + "\\.FLD\\.\\d{4}$").test(String(code))) return false;
+  if (!new RegExp("^C\\." + customer + "\\." + scope + "\\.FLD\\.(?:\\d{4}|[1-9]\\d{4})$").test(String(code))) return false;
   const file = itemFile(ws, code, customer);
   if (!file || !existsSync(file)) return false;
   const cur = YAML.parse(readFileSync(file, "utf8"));
@@ -259,6 +267,7 @@ export function enrichField({ ws, customer, scope, code, options = [], mandatory
   // un'ambiguità vista in una sessione successiva si registra: compose-plan chiederà invece di scegliere
   if (ambiguous && !notes.includes(AMBIGUOUS_NOTE)) { notes = [AMBIGUOUS_NOTE, notes || null].filter(Boolean).join(" · "); next.notes = notes; }
   const seen = /valori osservati: (.*)$/.exec(notes)?.[1]?.split(" · ").filter(Boolean) ?? [];
+  const red = redactor(env ?? secretEnv());
   const add = options.map((o) => clip(red(String(o)), 80)).filter((o) => o && !seen.includes(o));
   if (add.length) {
     const all = [...seen, ...add].slice(0, 100);
@@ -270,8 +279,8 @@ export function enrichField({ ws, customer, scope, code, options = [], mandatory
   const v = validateItem(next);
   if (!v.ok) throw E1(`${code} non valido dopo l'arricchimento: ${v.errors.slice(0, 3).join("; ")}`);
   const text = YAML.stringify(next, { lineWidth: 0 });
-  const db = openDb(join(ws, "customers", customer, "knowledge.db"));
-  try { db.transaction(() => { indexItemFile(db, join(ws, "customers", customer), file, text); writeFileSync(file, text); })(); } finally { db.close(); }
+  const db = shared ?? openDb(join(ws, "customers", customer, "knowledge.db"));
+  try { db.transaction(() => { indexItemFile(db, join(ws, "customers", customer), file, text); writeFileSync(file, text); })(); } finally { if (!shared) db.close(); }
   return true;
 }
 

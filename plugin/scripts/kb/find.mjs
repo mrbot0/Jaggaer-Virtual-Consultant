@@ -21,5 +21,5 @@ export function find(db, { scope, type, status, level, customer, cluster, facet 
     if (!FACET_KEY_RE.test(k)) throw new InvalidFacetError(`faccetta non valida: ${k}`);
     where.push(`json_extract(facets, '$.${k}') = ?`); args.push(v);
   }
-  return db.prepare(`select code,title,summary,weight,quality,status from items where ${where.join(" and ")} order by weight desc, code limit ?`).all(...args, top);
+  return db.prepare(`select code,title,summary,weight,quality,status from items where ${where.join(" and ")} order by weight desc, code_key(code) limit ?`).all(...args, top);
 }

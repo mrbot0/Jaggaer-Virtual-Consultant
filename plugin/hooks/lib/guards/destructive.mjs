@@ -352,7 +352,7 @@ function writeMatches(ctx, rules, env) {
 }
 
 // ---------------- browser ----------------
-const SEL_RE = /^([SCL])\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.SEL\.\d{4}(\.v\d+)?$/;
+const SEL_RE = /^([SCL])\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.SEL\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
 // Nomi della voce dell'Atlas (strategies[].name, label, name, text): lettura leggera, senza il modulo yaml.
 function selNames(ctx, code) {
   const m = typeof code === "string" ? SEL_RE.exec(code) : null;

@@ -33,7 +33,7 @@ import { normalizeReason, denyFamily, ADVICE } from "../../hooks/lib/deny-hints.
 export { R5_LIMIT, R5_MIN_TOTAL };
 // Sorveglianza del manager (D6): logica condivisa con gli hook (hooks/lib/agents-model.mjs), su tutto l'audit della sessione.
 export const managerWatch = (m, events) => watchManager(m, events, { redactFn: (s) => truncate(redact(s), 160) });
-const CODE = /\b[SCLN][A-Z]*\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.\d{4}(?:\.v\d+)?\b/g;
+const CODE = /\b[SCLN][A-Z]*\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.[A-Z]{3}\.(?:\d{4}|[1-9]\d{4})(?:\.v\d+)?\b/g;
 
 // ---- sessione ----
 const SES_CODE = /^SES\.[A-Z0-9]{4}\.\d{8}\.\d{3}$/;

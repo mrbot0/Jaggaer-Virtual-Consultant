@@ -24,7 +24,7 @@ export async function activeStep(ctx) {
   return { ap, plan, step, sha256: info.sha256, file: info.file };
 }
 
-const SEL_RE = /^([SCL])\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.SEL\.\d{4}(\.v\d+)?$/;
+const SEL_RE = /^([SCL])\.([A-Z0-9]{3,4})\.([A-Z0-9]{3})\.SEL\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
 // Voce dell'Atlas per codice: S → product/kb, C/L → customers/<cliente attivo>/kb;
 // kb/scopes/<SCOPE>/selectors/<codice>.yaml (§8.2). → { role, effect, code } | null
 export async function readSel(ctx, code) {

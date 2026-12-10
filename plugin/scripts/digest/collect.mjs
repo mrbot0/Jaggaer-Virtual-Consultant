@@ -46,7 +46,7 @@ function readItemFile(root, path) {
 function lessons(dir, window) {
   if (!existsSync(dir)) return [];
   const out = [];
-  for (const f of readdirSync(dir).filter((x) => /^L\..*\.LSN\.\d{4}(\.v\d+)?\.md$/.test(x)).sort()) {
+  for (const f of readdirSync(dir).filter((x) => /^L\..*\.LSN\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?\.md$/.test(x)).sort()) {
     const l = parseLesson(readFileSync(join(dir, f), "utf8"));
     const fm = l.frontmatter;
     if (fm?.status !== "validated") continue;
@@ -100,7 +100,7 @@ export function collectCustomer(ws, customer, window = {}) {
       members.get(m.item_code).push(m.cluster_code);
     }
     const rows = safe(() => db.prepare(`select code, scope, type, title, summary, facets, quality, confidence, status, path, verified_at, release_ref, updated_at
-      from items where level = 'L' and status = 'clusterizzato' order by code`).all(), []);
+      from items where level = 'L' and status = 'clusterizzato' order by code_key(code)`).all(), []);
     for (const r of rows) {
       const obj = readItemFile(root, r.path);
       out.items.push({ customer, code: r.code, scope: r.scope, type: r.type, title: r.title, facets: parseJson(r.facets, {}), quality: r.quality,
@@ -110,7 +110,7 @@ export function collectCustomer(ws, customer, window = {}) {
     out.ctr_items = safe(() => db.prepare("select code, scope, title, status from items where type = 'CTR' and status <> 'deprecato'").all(), []);
     out.observations = safe(() => db.prepare("select code, scope, page_sig, confirmed_count from observations where confirmed_count >= ?").all(MIN_CONFIRMATIONS), []);
     const decs = safe(() => db.prepare(`select d.code, d.table_code, d.outcome, d.strategy, d.subject_cluster, d.agent, d.at, o.result
-      from decisions d left join outcomes o on o.decision_code = d.code order by d.code`).all(), []);
+      from decisions d left join outcomes o on o.decision_code = d.code order by code_key(d.code)`).all(), []);
     out.decisions = window.from ? decs.filter((d) => inWindow(d.at, window)) : decs;
     out.epistemic = safe(() => db.prepare("select subject_code, shape from epistemic").all(), []);
     const chk = safe(() => db.prepare("select updated_at from items where type = 'CHK' and status <> 'deprecato'").all(), []);

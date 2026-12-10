@@ -85,7 +85,7 @@ export function matchPageSig(expected, page) {
 function wcmTokens(entry, resolve) {
   const s = String(entry ?? "");
   const out = [...s.matchAll(/"([^"]{3,})"|“([^”]{3,})”|«([^»]{3,})»/g)].map((m) => m[1] ?? m[2] ?? m[3]);
-  for (const c of s.match(/\b[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.SEL\.\d{4}\b/g) ?? []) { const e = resolve?.(c); if (e?.label) out.push(e.label); }
+  for (const c of s.match(/\b[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.SEL\.(?:\d{4}|[1-9]\d{4})\b/g) ?? []) { const e = resolve?.(c); if (e?.label) out.push(e.label); }
   return out.length ? out : [s];
 }
 
