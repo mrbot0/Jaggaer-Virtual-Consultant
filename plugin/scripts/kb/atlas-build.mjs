@@ -402,7 +402,10 @@ navigazione "Percorso: <pagina>" (FLW). Doppioni scartati; seconda esecuzione su
 campi già memorizzati arricchiti (valori, obbligo). Restituisce l'elenco "todo" di ciò che la mappa non sa ancora
 (tendine da aprire, campi senza etichetta, etichette ripetute, pagine senza percorso, iframe, salvataggio non visto).
 
-Exit code: 0 ok · 1 uso o registro assente · 2 sistema · 3 cliente diverso dalla sessione.`;
+Sessione riusata da un cliente all'altro: --customer <C> diverso dal cliente attuale è ammesso se la sessione ha un
+registro dell'esplorazione di <C> (customers/<C>/.sessions/<sid>/atlas/pages.jsonl); scope dal session.json di <C>.
+
+Exit code: 0 ok · 1 uso o registro assente · 2 sistema · 3 cliente diverso dalla sessione senza un suo registro.`;
 
 export async function main(argv, env = process.env) {
   const { opts } = parseArgs(argv);
@@ -419,10 +422,22 @@ export async function main(argv, env = process.env) {
     try { session = loadSession(ws, sid).session ?? null; } catch { session = null; }
     const customer = opts.customer ?? session?.customer;
     if (!customer) return fail(asJson, 1, "nessun cliente: --customer <C> o una sessione attiva");
-    if (session?.customer && customer !== session.customer) return fail(asJson, 3, `--customer ${customer} diverso dal cliente della sessione (${session.customer})`);
-    const scope = String(opts.scope ?? session?.scope ?? "").toUpperCase();
+    // ciclo 2 di bug fixing (10/12/2026, sessione reale dd99617c riusata da AVVA a ENEL): il puntatore indica il cliente
+    // attuale; un altro cliente è ammesso solo se la sessione ha lavorato anche per lui — il suo registro dell'esplorazione e il
+    // suo session.json stanno nella SUA cartella di sessione. Si legge e si scrive solo quel cliente; lo scope viene dal suo
+    // session.json. Senza registro di quel cliente resta 3.
+    let note = null;
+    let own = session;
+    if (session?.customer && customer !== session.customer) {
+      const cdir = /^[A-Z0-9]{4}$/.test(String(customer)) ? join(ws, "customers", customer, ".sessions", String(sid)) : null;
+      if (!cdir || !existsSync(join(cdir, "atlas", "pages.jsonl"))) return fail(asJson, 3, `--customer ${customer} diverso dal cliente della sessione (${session.customer}) e nessun registro dell'esplorazione di ${customer} in questa sessione`);
+      try { own = JSON.parse(readFileSync(join(cdir, "session.json"), "utf8")); } catch { own = null; }
+      if (own && own.customer !== customer) own = null;
+      note = `sessione riusata: ora è di ${session.customer}; costruito dal registro di ${customer} (scope ${opts.scope ? "da --scope" : own?.scope ? "dal session.json di " + customer : "assente"})`;
+    }
+    const scope = String(opts.scope ?? own?.scope ?? "").toUpperCase();
     const r = atlasBuild({ ws, customer, scope, sid: String(sid) });
-    console.log(JSON.stringify({ ok: true, customer, scope, pages: r.pages, written: r.written.length, skipped: r.skipped.length, updated: r.updated.length, errors: r.errors, modules: r.modules, effects: r.effects, todo: r.todo, ...(asJson ? { written_items: r.written, skipped_items: r.skipped } : {}) }));
+    console.log(JSON.stringify({ ok: true, customer, scope, ...(note ? { note } : {}), pages: r.pages, written: r.written.length, skipped: r.skipped.length, updated: r.updated.length, errors: r.errors, modules: r.modules, effects: r.effects, todo: r.todo, ...(asJson ? { written_items: r.written, skipped_items: r.skipped } : {}) }));
     return 0;
   } catch (err) {
     if (err instanceof AtlasWriteError) return fail(asJson, err.code, err.message);
