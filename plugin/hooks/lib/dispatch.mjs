@@ -8,7 +8,7 @@
 // altri; altrimenti "ask" se un guard lo chiede, altrimenti la prima uscita non vuota (ad esempio l'updatedInput di
 // guard-budget). Un errore di un guard nega tutto, con il nome del guard; oltre DISPATCH_BUDGET_MS si nega (prima del
 // timeout di Claude Code, che lascerebbe passare la chiamata senza guard).
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdirSync } from "node:fs";
 import { deny } from "./io.mjs";
 import { appendAudit } from "./audit.mjs";
 
@@ -50,19 +50,25 @@ async function run(input) {
   return withCorrection(await runGuards(fix.input), fix);
 }
 
+// 11/12/2026 (punti aperti, punto 1): un evento di audit per parametro corretto (get_network_request ne ha due) e, solo se la
+// correzione passa, la cartella di destinazione creata per il server (heap snapshot e screencast di chrome-devtools-mcp
+// scrivono con createWriteStream / ffmpeg, che non creano la cartella). Un guasto qui non cambia la decisione.
 function withCorrection(out, fix) {
   const hso = { ...(out?.hookSpecificOutput ?? {}), hookEventName: "PreToolUse" };
   if (hso.permissionDecision === "deny") return out;
   if (hso.permissionDecision === "allow") delete hso.permissionDecision;
   if (!hso.updatedInput) hso.updatedInput = fix.input.tool_input;
   hso.additionalContext = [hso.additionalContext, fix.note].filter(Boolean).join("\n");
-  try {
-    const { ctx } = fix;
-    appendAudit(ctx.ws, {
-      session: ctx.sid, customer: ctx.customer, scope: ctx.session?.scope ?? null, kind: "decision", actor: "hook:pre-dispatch",
-      payload: { decision: "correct", tool: ctx.tool, field: fix.field, from: fix.from, to: fix.to, agent_type: ctx.agentType, agent_id: ctx.agentId },
-    });
-  } catch { /* l'audit non cambia la decisione */ }
+  for (const d of fix.dirs ?? []) { try { mkdirSync(d, { recursive: true }); } catch { /* lo segnalerà il server */ } }
+  const { ctx } = fix;
+  for (const f of fix.fields ?? [{ field: fix.field, from: fix.from, to: fix.to }]) {
+    try {
+      appendAudit(ctx.ws, {
+        session: ctx.sid, customer: ctx.customer, scope: ctx.session?.scope ?? null, kind: "decision", actor: "hook:pre-dispatch",
+        payload: { decision: "correct", tool: ctx.tool, field: f.field, from: f.from, to: f.to, agent_type: ctx.agentType, agent_id: ctx.agentId },
+      });
+    } catch { /* l'audit non cambia la decisione */ }
+  }
   return { ...(out ?? {}), hookSpecificOutput: hso };
 }
 

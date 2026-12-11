@@ -16,11 +16,14 @@
 //  - browser_run_code_unsafe ⇒ `other` (RCE nel processo del server, ADR-97);
 //  - cambi di scheda/pagina/browser ⇒ `switches: true` (l'URL corrente diventa ignoto);
 //  - emulate con userAgent/extraHttpHeaders/networkConditions ⇒ `input` con emulation;
-//  - parametri che scrivono file (filePath, filename, outputDirPath…) ⇒ `outputs`.
+//  - parametri che scrivono file (filePath, filename, outputDirPath…) ⇒ `outputs`
+//    (anche per le operazioni non classificate di DevTools e Playwright); per Chrome
+//    DevTools anche `writes`, i file che il server scrive davvero (estensione imposta).
 // Uno strumento "da browser" non riconosciuto è `other`, che i guard negano.
 // La semantica dei matcher di Claude Code non è verificata: ogni guard ricontrolla
 // tool_name con isBrowserTool. Solo moduli built-in: è sul percorso caldo.
 import { domainToASCII } from "node:url";
+import { join } from "node:path";
 
 // Per hooks.json: server MCP "da browser" (guard-production, guard-config-scope).
 export const BROWSER_MATCHER = "mcp__.*([Cc]hrome|[Bb]rowser|[Pp]laywright|[Pp]uppeteer|[Ss]elenium|[Dd]ev[Tt]ools).*";
@@ -57,6 +60,56 @@ const filesOf = (v) => (Array.isArray(v) ? v.map((x) => String(x ?? "")) : []);
 const valuesText = (arr, key = "value") => (Array.isArray(arr) ? arr.map((x) => (x && typeof x === "object" ? String(x[key] ?? "") : "")).join("\n") : null);
 const outputsOf = (ti, keys) => keys.map((k) => ti[k]).filter((v) => v !== undefined);
 const R = (extra = {}) => ({ kind: "read", ...extra });
+
+// 11/12/2026 (punti aperti, punto 1): parametri con cui i server di Chrome DevTools e di Playwright scrivono un file. Si
+// raccolgono anche in una chiamata NON classificata di queste famiglie (operazione ignota o chiavi fuori dall'allow-list), che
+// il profilo esplorazione consente: prima una chiave in più toglieva `outputs` e il percorso non si controllava affatto.
+// Il browser di Claude non scrive file su disco con questi nomi (file_upload/upload_image leggono): resta escluso.
+export const OUTPUT_KEYS = Object.freeze(["filePath", "filename", "requestFilePath", "responseFilePath", "outputDirPath"]);
+const WRITING_FAMILIES = new Set(["chrome-devtools", "playwright"]);
+const genericOutputs = (family, ti) => {
+  if (!WRITING_FAMILIES.has(family)) return {};
+  const o = outputsOf(ti, OUTPUT_KEYS);
+  return o.length ? { outputs: o } : {};
+};
+
+// File che chrome-devtools-mcp scrive DAVVERO per un parametro di output (verificato sul codice della 1.9.0 fissata in .mcp.json,
+// McpContext.ensureExtension: l'estensione del percorso chiesto è SOSTITUITA da quella del formato): take_snapshot .txt;
+// take_screenshot .png/.jpeg/.webp secondo `format`; take_heapsnapshot .heapsnapshot; trace .gz se il nome finisce in .gz,
+// altrimenti .json; corpi di rete .network-request/.network-response; lighthouse <cartella>/report.json e report.html;
+// screencast_start .webm/.mp4 (minuscolo), .mp4 senza estensione, altra estensione ⇒ il server rifiuta (nessun file).
+// Il guard valuta anche questi percorsi: una trace "…/session.txt" scriverebbe "…/session.json".
+const extOf = (p) => { const b = String(p).split(/[\\/]/).pop(); const i = b.lastIndexOf("."); return i > 0 ? b.slice(i) : ""; };
+export const withExt = (p, ext) => `${String(p).slice(0, String(p).length - extOf(p).length)}${ext}`;
+const traceExt = (_ti, p) => (p.endsWith(".gz") ? ".gz" : ".json");
+export const DEVTOOLS_WRITES = Object.freeze({
+  take_snapshot: { filePath: () => ".txt" },
+  take_screenshot: { filePath: (ti) => (ti.format === "jpeg" ? ".jpeg" : ti.format === "webp" ? ".webp" : ".png") },
+  take_heapsnapshot: { filePath: () => ".heapsnapshot" },
+  performance_start_trace: { filePath: traceExt },
+  performance_stop_trace: { filePath: traceExt },
+  get_network_request: { requestFilePath: () => ".network-request", responseFilePath: () => ".network-response" },
+  lighthouse_audit: { outputDirPath: () => ["report.json", "report.html"] },
+  screencast_start: { filePath: (_ti, p) => { const e = extOf(p).toLowerCase(); return e === ".webm" || e === ".mp4" ? e : e === "" ? ".mp4" : null; } },
+});
+// Percorso che il server scrive per `key` (stringa | stringhe per una cartella | null se il server rifiuta o il valore non è testo).
+export function devtoolsWritePath(op, key, ti) {
+  const fn = Object.hasOwn(DEVTOOLS_WRITES, op) && Object.hasOwn(DEVTOOLS_WRITES[op], key) ? DEVTOOLS_WRITES[op][key] : null;
+  const p = ti?.[key];
+  if (!fn || typeof p !== "string" || !p) return null;
+  const e = fn(ti, p);
+  if (e == null) return null;
+  return Array.isArray(e) ? e.map((n) => join(p, n)) : withExt(p, e);
+}
+function devtoolsWrites(op, ti) {
+  if (!Object.hasOwn(DEVTOOLS_WRITES, op)) return [];
+  const out = [];
+  for (const key of Object.keys(DEVTOOLS_WRITES[op])) {
+    const w = devtoolsWritePath(op, key, ti);
+    for (const x of Array.isArray(w) ? w : w == null ? [] : [w]) if (x !== ti[key]) out.push(x);
+  }
+  return out;
+}
 
 // ---- Chrome DevTools MCP ----
 // K6 (M7): le versioni recenti del server richiedono `pageId` su ogni strumento di pagina (verificato il
@@ -184,16 +237,23 @@ const PW_OPS = {
   // browser_run_code_unsafe: codice arbitrario nel processo del server (anche da `filename`) ⇒ sempre other.
 };
 
+// 11/12/2026 (punto 1): i file che il server di DevTools scrive davvero (writes), anche per una chiamata non classificata.
+const withWrites = (family, op, ti, out) => {
+  if (family !== "chrome-devtools") return out;
+  const w = devtoolsWrites(op, ti);
+  return w.length ? { ...out, writes: w } : out;
+};
+
 function apply(family, table, op, ti) {
   const spec = Object.hasOwn(table, op) ? table[op] : null;   // giro 2 (N3)
-  if (!spec) return { family, op, kind: "other", submits: false };
-  if (Object.hasOwn(ti, "pageId") && !Number.isInteger(ti.pageId)) return { family, op, kind: "other", submits: false, unknownKeys: ["pageId (non intero)"] };
+  if (!spec) return withWrites(family, op, ti, { family, op, kind: "other", submits: false, ...genericOutputs(family, ti) });
+  if (Object.hasOwn(ti, "pageId") && !Number.isInteger(ti.pageId)) return withWrites(family, op, ti, { family, op, kind: "other", submits: false, unknownKeys: ["pageId (non intero)"], ...genericOutputs(family, ti) });
   if (!spec.any) {
     const unknown = Object.keys(ti).filter((k) => !spec.keys.includes(k));
-    if (unknown.length) return { family, op, kind: "other", submits: false, unknownKeys: unknown };
+    if (unknown.length) return withWrites(family, op, ti, { family, op, kind: "other", submits: false, unknownKeys: unknown, ...genericOutputs(family, ti) });
   }
   const c = spec.fn(ti);
-  const out = { family, op, submits: false, ...c };
+  const out = withWrites(family, op, ti, { family, op, submits: false, ...c });
   if (!out.target) delete out.target;
   if (out.outputs && !out.outputs.length) delete out.outputs;
   const tab = tabOf(ti);
@@ -214,7 +274,7 @@ function single(name, ti) {
   if ((m = DEVTOOLS.exec(name))) return { server: m[1], ...apply("chrome-devtools", DEVTOOLS_OPS, m[2], ti) };
   if ((m = PLAYWRIGHT.exec(name))) {
     const op = m[2].startsWith("browser_") ? m[2].slice("browser_".length) : null;
-    return { server: m[1], ...(op ? apply("playwright", PW_OPS, op, ti) : { family: "playwright", kind: "other", submits: false }), op: m[2] };
+    return { server: m[1], ...(op ? apply("playwright", PW_OPS, op, ti) : { family: "playwright", kind: "other", submits: false, ...genericOutputs("playwright", ti) }), op: m[2] };
   }
   return { server: null, family: "unknown", op: name, kind: "other", submits: false };
 }

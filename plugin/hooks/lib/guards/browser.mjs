@@ -7,7 +7,7 @@ import { basename, isAbsolute, join, relative } from "node:path";
 import { guardContext, denyAudited } from "./common.mjs";
 import { allows } from "../policy.mjs";
 import { resolveTarget, subset } from "../paths.mjs";
-import { classify, isBrowserTool, normalizeHost } from "../browser-tools.mjs";
+import { classify, isBrowserTool, normalizeHost, OUTPUT_KEYS, DEVTOOLS_WRITES, devtoolsWritePath } from "../browser-tools.mjs";
 import { YAML } from "../lazy-yaml.mjs";
 
 // Come `guarded` di common.mjs ma sul predicato isBrowserTool (tool_name
@@ -147,19 +147,32 @@ export function fixedName(raw, op, now = Date.now()) {
   return name;
 }
 
+// 11/12/2026 (punti aperti, punto 1): percorso corretto di un parametro di output di Chrome DevTools nella cartella snapshots/
+// della sessione → assoluto | null. Il nome è quello breve dell'originale (fixedName) con l'estensione che il server imporrebbe
+// (browser-tools.mjs, DEVTOOLS_WRITES): l'input corretto nomina esattamente il file che il server scrive. outputDirPath ⇒ la
+// cartella stessa (il server vi scrive report.json e report.html). Estensione rifiutata dal server (screencast) ⇒ null.
+export const sessionSnapshotsDir = (ctx) => join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid, "snapshots");
+export function fixedTarget(ctx, op, key, raw, ti = ctx.ti) {
+  if (!ctx.customer || !ctx.sid || typeof raw !== "string") return null;
+  const dir = sessionSnapshotsDir(ctx);
+  if (key === "outputDirPath") return dir;
+  const to = join(dir, fixedName(raw, op));
+  if (!Object.hasOwn(DEVTOOLS_WRITES, op) || !Object.hasOwn(DEVTOOLS_WRITES[op], key)) return to;
+  const w = devtoolsWritePath(op, key, { ...ti, [key]: to });
+  return typeof w === "string" ? w : null;
+}
+
 // Chiamata corretta ESATTA per un file di output fuori dalla sessione (una sola azione, DevTools o Playwright) → testo |
 // null. DevTools: percorso assoluto nella cartella snapshots/. Playwright: percorso relativo alla cwd (il server salva i nomi
 // relativi sotto la sua cartella di output e rifiuta gli assoluti fuori da essa, @playwright/mcp 0.0.41).
-const OUTPUT_KEYS = ["filePath", "filename", "requestFilePath", "responseFilePath", "outputDirPath"];
 export function correctedOutputCall(ctx, a, raw) {
   if (!a || ctx.call?.actions || (a.tool != null && a.tool !== ctx.call?.tool)) return null;   // mai nei lotti
   const family = a.family ?? ctx.call?.family;
   if ((family !== "chrome-devtools" && family !== "playwright") || !ctx.customer || !ctx.sid) return null;
   const key = OUTPUT_KEYS.find((k) => ctx.ti[k] === raw);
   if (!key) return null;
-  const dir = join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid, "snapshots");
-  let to = key === "outputDirPath" ? dir : join(dir, fixedName(raw, a.op));
-  if (outputPlace(ctx, to) !== "ok") return null;
+  let to = fixedTarget(ctx, a.op, key, raw);
+  if (!to || outputPlace(ctx, to) !== "ok") return null;
   if (family === "playwright") {
     const rel = relative(ctx.cwd, to);
     to = (!rel || rel.startsWith("..") || isAbsolute(rel) ? to : rel).replace(/\\/g, "/");
@@ -183,6 +196,19 @@ export function outputRefusal(ctx, outputs, a = null) {
     const playwright = (a?.family ?? ctx.call?.family) === "playwright";
     const where = fix && playwright ? "" : ctx.customer && ctx.sid ? `; usa un percorso assoluto in ${join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid, "snapshots")} (take_snapshot) o altrove in ${join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid)}, con il nome lungo delle cartelle (niente nomi brevi 8.3 né collegamenti)` : "";
     return `il server del browser scriverebbe un file fuori dalle cartelle di lavoro della sessione (customers/<C>/.sessions/<sid>/, evidence/, runs/) o su un file di stato: ${raw}${where}${fix ? `; ripeti la chiamata così: ${fix}` : ""}`;
+  }
+  return null;
+}
+
+// 11/12/2026 (punti aperti, punto 1): il file che chrome-devtools-mcp scrive DAVVERO (estensione sostituita dal server,
+// browser-tools.mjs `writes`) deve stare anch'esso nelle cartelle di lavoro e non essere un file di stato: una trace
+// "…/.sessions/<sid>/session.txt" scriverebbe session.json. Mai corretto (è una decisione di sicurezza come i file di stato).
+export function writesRefusal(ctx, a) {
+  for (const w of a?.writes ?? []) {
+    const { place, error } = placeOf(ctx, w);
+    if (place === "ok") continue;
+    if (place === "invalid") return error ? `percorso di output negato: ${error}` : "percorso di output non valido";
+    return `il server del browser sostituisce l'estensione del file chiesto e scriverebbe ${w}, fuori dalle cartelle di lavoro della sessione o su un file di stato: usa un altro nome di file${ctx.customer && ctx.sid ? ` in ${sessionSnapshotsDir(ctx)}` : ""}`;
   }
   return null;
 }

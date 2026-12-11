@@ -25,7 +25,7 @@ import { readFileSync, statSync, mkdirSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath, join as joinPath } from "node:path";
 import { callKey } from "../ref-history.mjs";
 import { guardContext, denyAudited } from "./common.mjs";
-import { browserGuarded, declaredEnvFresh, urlRefusal, outputRefusal, navigateCall, CORRECTED_FROM, SCRIPT_DENIED, claudeEffectRefusal } from "./browser.mjs";
+import { browserGuarded, declaredEnvFresh, urlRefusal, outputRefusal, writesRefusal, navigateCall, CORRECTED_FROM, SCRIPT_DENIED, claudeEffectRefusal } from "./browser.mjs";
 import { isBrowserTool, mcpServer } from "../browser-tools.mjs";
 import { updateSessionFile } from "../session-state.mjs";
 import { allows } from "../policy.mjs";
@@ -57,7 +57,8 @@ function check(ctx, env, a, st) {
   const can = (cap) => allows(ctx.session, cap, env.type);
   if (a.kind === "other" && !can("strumenti_non_classificati")) return `strumento o parametri del browser non classificati (${a.tool ?? ctx.tool}${a.action ? ` action=${a.action}` : ""}${a.unknownKeys ? ` chiavi: ${a.unknownKeys.join(", ")}` : ""}): negato per default`;
   if (a.kind === "script" && !can("script_nella_pagina")) return SCRIPT_DENIED;
-  const out = outputRefusal(ctx, a.outputs, a);
+  // 11/12/2026 (punti aperti, punto 1): anche il file che il server scrive davvero (estensione imposta da chrome-devtools-mcp)
+  const out = outputRefusal(ctx, a.outputs, a) ?? writesRefusal(ctx, a);
   if (out) return out;
   const tab = a.tab ?? null;
   const freeNav = can("navigazione_libera");

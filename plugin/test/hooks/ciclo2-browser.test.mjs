@@ -305,9 +305,14 @@ test("bug 5: il diniego di un file di output del browser fuori dalle cartelle di
   const r = pre(S, DT + "take_snapshot", { pageId: 1, filePath: join(tmpdir(), "snap.txt") });
   assert.notEqual(decisionOf(r), "deny", reasonOf(r));
   assert.equal(r.json?.hookSpecificOutput?.updatedInput?.filePath, join(want, "snap.txt"));
-  // gli altri file di output restano negati, con la cartella assoluta e la chiamata corretta esatta
+  // 11/12/2026 (punti aperti, punto 1): anche gli altri file di output di DevTools si correggono (test/hooks/correzioni-output-devtools.test.mjs)
   const h = pre(S, DT + "take_heapsnapshot", { pageId: 1, filePath: join(tmpdir(), "heap.heapsnapshot") });
-  assert.equal(decisionOf(h), "deny");
-  assert.ok(reasonOf(h).includes(want), reasonOf(h));
-  assert.ok(reasonOf(h).includes(`ripeti la chiamata così: ${DT}take_heapsnapshot ${JSON.stringify({ pageId: 1, filePath: join(want, "heap.heapsnapshot") })}`), reasonOf(h));
+  assert.notEqual(decisionOf(h), "deny", reasonOf(h));
+  assert.equal(h.json?.hookSpecificOutput?.updatedInput?.filePath, join(want, "heap.heapsnapshot"));
+  // una chiamata che non si corregge (chiave fuori dallo schema, consentita in esplorazione come non classificata) resta negata,
+  // con la cartella assoluta e la chiamata corretta esatta
+  const x = pre(S, DT + "take_heapsnapshot", { pageId: 1, filePath: join(tmpdir(), "heap.heapsnapshot"), extra: true });
+  assert.equal(decisionOf(x), "deny");
+  assert.ok(reasonOf(x).includes(want), reasonOf(x));
+  assert.ok(reasonOf(x).includes(`ripeti la chiamata così: ${DT}take_heapsnapshot ${JSON.stringify({ pageId: 1, filePath: join(want, "heap.heapsnapshot"), extra: true })}`), reasonOf(x));
 });
