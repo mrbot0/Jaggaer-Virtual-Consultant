@@ -55,7 +55,14 @@ const BASE = [
   ["partita-iva", /\b(?:IT[ ]?)?\d{11}\b/g, "[piva]"],
   // 19/11/2026 (ciclo 1, nomi di file reali): un orario dopo una data («2026-09-09 161136») e le dimensioni in byte
   // («345678901 byte») non sono telefoni — niente numero subito dopo una cifra e un separatore di data, né prima di byte/B
-  ["telefono", /(?:\+|\b00)39[ .-]?\d{2,4}(?:[ .-]?\d{2,4}){2,3}\b|(?<!\d[-./:])\b3\d{2}[ .-]?\d{3}[ .-]?\d{3,4}\b(?!\s?(?:bytes?|B)\b)|(?<!\d[-./:])\b0\d{1,3}[ .-]?\d{5,8}\b(?!\s?(?:bytes?|B)\b)/g, "[tel]"],
+  // 11/12/2026 (pa-2, punto 3, ENEL): «366835-2023», numero di pratica/protocollo nnnnnn-aaaa, era un cellulare (separatori
+  // in qualunque punto: «366» «835» «-2023»). Ora: (a) internazionale con «+» — +39 come prima, altri prefissi (prima in
+  // chiaro) con 8–15 cifre in tutto, separatori spazio, trattino, parentesi (mai il punto: «+12.345.678» è un importo);
+  // 0039 come prima, gli altri «00…» no (i numeri SAP con zeri iniziali); (b) cellulare italiano 3xx: 10 cifre di fila, o
+  // separatore dopo le prime 3 cifre (3+6/7, 3+3+3/4) — mai 6+4; (c) fisso 0x… come prima. Nessun numero seguito da
+  // «-aaaa» o «/aaaa» (anno 19xx/20xx) è un telefono.
+  ["telefono", /(?<![\w+])\+(?:39[ .-]?\d{2,4}(?:[ .-]?\d{2,4}){2,3}\b|(?!39)[1-9]\d{0,2}(?:[ -]?(?:\(\d{1,4}\)|\d{1,4})){2,5}(?![\d.,]\d))|\b0039[ .-]?\d{2,4}(?:[ .-]?\d{2,4}){2,3}\b|(?<!\d[-./:])\b3\d{2}(?:\d{6,7}|[ .\/-]\d{6,7}|[ .-]\d{3}[ .-]\d{3,4})\b(?![-/](?:19|20)\d{2}\b)(?!\s?(?:bytes?|B)\b)|(?<!\d[-./:])\b0\d{1,3}[ .-]?\d{5,8}\b(?![-/](?:19|20)\d{2}\b)(?!\s?(?:bytes?|B)\b)/g,
+    (m) => { if (/^\+(?!39)/.test(m)) { const n = m.replace(/\D/g, "").length; if (n < 8 || n > 15) return m; } return "[tel]"; }],
 ];
 const NEED = { "url-credentials": (s) => s.includes("://"), token: (s) => s.includes("Bearer") || s.includes("Basic") || s.includes("Token"), email: (s) => s.includes("@"),
   iban: (s, d) => d, "codice-fiscale": (s) => s.length >= 16, "partita-iva": (s, d) => d, telefono: (s, d) => d, importo: (s, d) => d };
