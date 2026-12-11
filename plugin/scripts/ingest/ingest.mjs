@@ -242,8 +242,9 @@ di ingestion (_inbox/<scope>/reports/), diff di versione; proposte di alias, bac
 --jobs N: lettura dei file (parser, allegati, redazione) in N worker; codici, unità, profili e DB restano in ordine nel
 processo principale, con le stesse uscite di --jobs 1 (la lettura in serie). Default: core − 1, al più memoria totale /
 2 GB − 1. Memoria: al più N × 2 GB di heap dei worker + i file letti in attesa (2 × N). --doc-timeout: tempo massimo per
-la lettura di un file (default 600 s); un file oltre il tempo, o il cui worker cade o esaurisce la memoria, diventa
-residuo (worker_error) e gli altri proseguono.
+la lettura di un file (default 600 s); un file oltre il tempo, o il cui worker cade, diventa residuo (worker_error) e gli
+altri proseguono; un file che esaurisce la memoria del worker si rilegge una volta in serie nel processo principale
+(worker_retry: oom), residuo solo se lì non c'è più heap libero di quello del worker.
 
 Exit code: 0 ok · 1 errore utente (argomenti, cartella assente, scope/origine/genere non validi) · 2 errore di sistema ·
 3 uscita dentro il repository del plugin (rifiutata).`;

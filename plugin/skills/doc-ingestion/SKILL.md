@@ -33,8 +33,9 @@ affermazioni; i `known_issues` abbassano localmente le sezioni segnalate. Un doc
 con peso ridotto e chiederà conferma per osservazione. Il profilo lo fa lo script (`scripts/ingest/profile-doc.mjs`,
 dentro `scripts/ingest/ingest.mjs`). La lettura dei file (parser, allegati dei .msg, redazione) gira in un pool di
 worker (`--jobs N`); codici DOC, unità, profili e DB restano in ordine, con le stesse uscite della lettura in serie.
-Un file che fa cadere il worker, ne esaurisce la memoria o supera `--doc-timeout` va nel residuo come "lettura
-interrotta" e gli altri proseguono.
+Un file che fa cadere il worker o supera `--doc-timeout` va nel residuo come "lettura interrotta" e gli altri
+proseguono; un file che esaurisce la memoria del worker (2 GB di heap) si rilegge una volta in serie nel processo
+principale (manifesto: `worker_retry: oom`), e resta residuo solo se il processo principale non ha più heap libero.
 
 ## 2. Parsing per formato (§19.8)
 
