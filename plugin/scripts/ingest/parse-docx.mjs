@@ -44,8 +44,14 @@ const TOF_STYLE = /^(?:table\s*of\s*(?:figures|authorities)|indice\s*delle\s*fig
 const TOC_TITLE_STYLE = /^(?:toc\s*heading|titolo\s*sommario|inhaltsverzeichnis\s*(?:ü|ue)?berschrift|en-?t[eê]te\s*de\s*table\s*des\s*mati[eè]res)$/i;
 // Il nome di un indice come testo del suo titolo (intero, ":" finale ammesso): "Sommario", "Indice delle figure", "Contents"…
 export const INDEX_TITLE = /^(?:sommario|indice(?:\s+(?:generale|dei\s+contenuti|delle\s+(?:figure|tabelle|illustrazioni)|analitico))?|contenuti|table\s+of\s+contents|contents|index|list\s+of\s+(?:figures|tables)|table\s+of\s+figures|inhaltsverzeichnis|inhalt|abbildungsverzeichnis|tabellenverzeichnis|table\s+des\s+mati[eè]res|[ií]ndice(?:\s+general)?|tabla\s+de\s+contenidos?|contenido)\s*:?$/i;
-// Voce di un indice scritto a mano: tabulazione o puntini di guida, poi il numero di pagina in fondo
+// Voce di un indice scritto a mano: tabulazione o puntini di guida, poi il numero di pagina in fondo.
+// 11/12/2026 (revisione di sicurezza, pa-2): applicata a tutto il paragrafo, una fila di 200k puntini senza numero finale
+// costava O(n²) passi di backtracking (\.{4,} riprovato da ogni posizione). Ora la regex guarda solo la coda del paragrafo
+// (puntini e numero di pagina stanno in fondo) e un paragrafo più lungo di una riga non è mai una voce d'indice.
 const MANUAL_TOC_ENTRY = /(?:\t|\.{4,}|…{2,}|_{4,})\s*\d{1,4}\s*$/;
+const MANUAL_TAIL = 80;
+const MAX_TOC_ENTRY_CHARS = 400;
+const isManualEntry = (raw) => raw.length <= MAX_TOC_ENTRY_CHARS && MANUAL_TOC_ENTRY.test(raw.trimEnd().slice(-MANUAL_TAIL));
 const MAX_TOC_ENTRIES = 500;   // meta.toc: le prime 500 voci (un indice analitico può averne migliaia); l'avviso le conta tutte
 
 function styleMap(zip) {
@@ -306,11 +312,11 @@ function parseDocxInner(buffer, { id, title, source = null } = {}) {
     if (!m.text) continue;   // i paragrafi vuoti (fine del campo, spaziature) non interrompono l'indice
     if (structural(i)) { roles[i] = INDEX_TITLE.test(m.text) ? "title" : "entry"; continue; }
     if (m.info.tocTitle) { roles[i] = "title"; manual = false; continue; }
-    if (manual && MANUAL_TOC_ENTRY.test(m.raw)) { roles[i] = "entry"; continue; }
+    if (manual && isManualEntry(m.raw)) { roles[i] = "entry"; continue; }
     manual = false;
     if (INDEX_TITLE.test(m.text)) {
       const j = nextText(i);
-      if (j !== null && (structural(j) || MANUAL_TOC_ENTRY.test(pinfo[j].raw))) { roles[i] = "title"; manual = !structural(j); }
+      if (j !== null && (structural(j) || isManualEntry(pinfo[j].raw))) { roles[i] = "title"; manual = !structural(j); }
     }
   }
 
