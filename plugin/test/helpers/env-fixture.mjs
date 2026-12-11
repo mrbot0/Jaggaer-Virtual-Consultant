@@ -6,6 +6,7 @@ import { join } from "node:path";
 import YAML from "yaml";
 import { mkWs, seedSession, runHook, ROOT } from "./hook-env.mjs";
 import { normalizeEnvironment, sha256 } from "../../scripts/kb/validate-env.mjs";
+import { reservedSnapshot } from "../../hooks/lib/reserved-hosts.mjs";
 
 export const ENV_FIXTURE = join(ROOT, "test/fixtures/env/environments.yaml");
 const DOC = YAML.parse(readFileSync(ENV_FIXTURE, "utf8"));
@@ -17,6 +18,7 @@ export function envEntry(id, { verified = true, doc = DOC, text = readFileSync(E
     id: n.id, type: n.type, label: n.label ?? null, base_url: n.base_url, allowed_hosts: n.allowed_hosts, policy: n.policy,
     source_sha256: sha256(text), remediation, remediation_sha256: remediationText ? sha256(remediationText) : null,
     declared_at: new Date().toISOString(), verified, verified_at: verified ? new Date().toISOString() : null, signals: {},
+    reserved: reservedSnapshot(doc, id),   // 11/12/2026: istantanea degli host riservati, come la scrive `use env`
   };
 }
 

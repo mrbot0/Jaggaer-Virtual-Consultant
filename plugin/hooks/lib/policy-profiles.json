@@ -1,8 +1,10 @@
 {
   "v": 1,
   "note": "Profili di policy dei guard (29/10/2026, decisione dell'utente: una sola policy dichiarativa invece di condizioni sparse nei guard). Fonte unica: i guard la interrogano con hooks/lib/policy.mjs, docs/POLICY.md si genera da qui (scripts/admin/policy-doc.mjs). Si modifica solo nel repository del plugin, mai in sessione.",
+  "condizioni": "Una capacità vale true (sì), false (no) o { ambienti, verificato }: concessa solo con un ambiente dichiarato di uno dei tipi elencati e, se verificato è true, con l'impronta verificata da env-check; ogni altra forma vale no. 11/12/2026, decisione dell'utente: fuori dall'esplorazione gli host non dichiarati non si negano in sandbox e pre-produzione verificate (host_non_dichiarati); in produzione sì, perché un host sbagliato può portare dati reali fuori dal tenant.",
   "capabilities": {
     "navigazione_libera": "navigare verso qualunque host, anche fuori da allowed_hosts dell'ambiente",
+    "host_non_dichiarati": "navigare verso host del tutto assenti da allowed_hosts dell'ambiente e agire sulle loro pagine (restano negati schemi diversi da http/https, credenziali nell'URL, IP letterali, nomi di rete locale, porte non predefinite, host nello stesso dominio registrabile dell'ambiente e host riservati: altri ambienti del cliente, come la produzione, dall'istantanea di /use env unita al file, e altri clienti del workspace; istantanea assente, voce di produzione cambiata o file illeggibile sospendono la capacità)",
     "ambiente_non_verificato": "agire anche se env-check non ha verificato l'impronta dell'ambiente",
     "url_ignoto": "agire anche se l'URL della pagina corrente non è noto",
     "scheda_diversa": "agire in una scheda diversa da quella della navigazione registrata",
@@ -21,28 +23,28 @@
   "profiles": {
     "esplorazione": {
       "quando": "modalità esplorazione aperta dall'utente, ambiente sandbox o pre-produzione, nessun piano attivo",
-      "navigazione_libera": true, "ambiente_non_verificato": true, "url_ignoto": true, "scheda_diversa": true,
+      "navigazione_libera": true, "host_non_dichiarati": true, "ambiente_non_verificato": true, "url_ignoto": true, "scheda_diversa": true,
       "script_nella_pagina": true, "strumenti_non_classificati": true, "click_liberi": true, "browser_claude_fuori_sandbox": true, "celle_cliente": true,
       "dispatch_altro_scope": true, "limiti_dispatch_illimitati": true, "cattura_integrale": true, "apprendimento_automatico": true,
       "cancellazioni": false, "caricamento_file": false
     },
     "piano": {
       "quando": "un piano attivo (step-check) in sandbox, sviluppo o pre-produzione",
-      "navigazione_libera": false, "ambiente_non_verificato": false, "url_ignoto": false, "scheda_diversa": false,
+      "navigazione_libera": false, "host_non_dichiarati": { "ambienti": ["sandbox", "preprod"], "verificato": true }, "ambiente_non_verificato": false, "url_ignoto": false, "scheda_diversa": false,
       "script_nella_pagina": false, "strumenti_non_classificati": false, "click_liberi": false, "browser_claude_fuori_sandbox": false, "celle_cliente": false,
       "dispatch_altro_scope": false, "limiti_dispatch_illimitati": false, "cattura_integrale": false, "apprendimento_automatico": false,
       "cancellazioni": false, "caricamento_file": false
     },
     "standard": {
       "quando": "nessun piano attivo, modalità diversa da esplorazione (nrt, config, ops, diag)",
-      "navigazione_libera": false, "ambiente_non_verificato": false, "url_ignoto": false, "scheda_diversa": false,
+      "navigazione_libera": false, "host_non_dichiarati": { "ambienti": ["sandbox", "preprod"], "verificato": true }, "ambiente_non_verificato": false, "url_ignoto": false, "scheda_diversa": false,
       "script_nella_pagina": false, "strumenti_non_classificati": false, "click_liberi": false, "browser_claude_fuori_sandbox": false, "celle_cliente": false,
       "dispatch_altro_scope": false, "limiti_dispatch_illimitati": false, "cattura_integrale": false, "apprendimento_automatico": false,
       "cancellazioni": false, "caricamento_file": false
     },
     "produzione": {
       "quando": "ambiente dichiarato di tipo prod, con o senza piano",
-      "navigazione_libera": false, "ambiente_non_verificato": false, "url_ignoto": false, "scheda_diversa": false,
+      "navigazione_libera": false, "host_non_dichiarati": false, "ambiente_non_verificato": false, "url_ignoto": false, "scheda_diversa": false,
       "script_nella_pagina": false, "strumenti_non_classificati": false, "click_liberi": false, "browser_claude_fuori_sandbox": false, "celle_cliente": false,
       "dispatch_altro_scope": false, "limiti_dispatch_illimitati": false, "cattura_integrale": false, "apprendimento_automatico": false,
       "cancellazioni": false, "caricamento_file": false

@@ -46,7 +46,7 @@ test("frasi: ESPLORA PREPROD COMPLETA e ESPLORA SANDBOX COMPLETA; il modello non
   assert.ok(denied(g));
 });
 
-test("pre-produzione completa: salva, invia, approva, compila, Invio, conferma dialogo consentiti; Elimina, upload, script negati", () => {
+test("pre-produzione completa: salva, invia, approva, compila, Invio, conferma dialogo consentiti; Elimina e upload negati", () => {
   const { c } = setup();
   for (const uid of ["1_1", "1_3", "1_4", "1_7"]) assert.ok(silent(c(`${DT}click`, { uid, pageId: 1 })), NAMES[uid]);
   assert.ok(silent(c(`${DT}fill`, { uid: "1_5", value: "TEST JVC", pageId: 1 })), "compilare");

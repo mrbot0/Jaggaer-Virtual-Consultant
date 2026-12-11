@@ -29,7 +29,7 @@ function setup(env, phrase) {
 }
 
 for (const [env, phrase] of [["preprod", "ESPLORA PREPROD"], ["sandbox", "ESPLORA SANDBOX"], ["preprod", "ESPLORA PREPROD COMPLETA"], ["sandbox", "ESPLORA SANDBOX COMPLETA"]]) {
-  test(`${phrase}: salva, invia, approva, conferma, compila, Invio e conferma del dialogo consentiti; Elimina, upload, script negati`, () => {
+  test(`${phrase}: salva, invia, approva, conferma, compila, Invio e conferma del dialogo consentiti; Elimina e upload negati`, () => {
     const { ws, status, c } = setup(env, phrase);
     assert.equal(status, 0);
     for (const uid of ["1_1", "1_3", "1_4", "1_7", "1_8"]) { const r = c(`${DT}click`, { uid, pageId: 1 }); assert.ok(silent(r), `${NAMES[uid]}: ${reasonOf(r)}`); }

@@ -131,7 +131,9 @@ test("browser-origin: redirect verso un host di produzione ⇒ si registra l'hos
   post(ws, `${DT}navigate_page`, { type: "url", url: req }, [{ type: "text", text: `# navigate_page response\nSuccessfully navigated to ${req}.\n## Pages\n0: about:blank\n1: ${prodPage} [selected]` }]);
   assert.equal(url(ws), prodPage);
   const r = browserCall("guard-environment", ws, `${DT}click`, { uid: "1" });
-  assert.ok(denied(r)); assert.match(reasonOf(r), /host non dichiarato/);
+  // 11/12/2026 (punti aperti, punto 8): in sandbox verificata gli host non dichiarati non si negano più, quelli degli altri
+  // ambienti del cliente (qui la produzione) sì, con il loro motivo
+  assert.ok(denied(r)); assert.match(reasonOf(r), /host di un altro ambiente del cliente: acme\.jaggaer\.com/);
   post(ws, `${CB}navigate`, { url: req }, navResponse(`${CB}navigate`, prodPage, { requested: req }));
   assert.equal(url(ws), prodPage);
   post(ws, `${PW}browser_navigate`, { url: req }, navResponse(`${PW}browser_navigate`, prodPage));

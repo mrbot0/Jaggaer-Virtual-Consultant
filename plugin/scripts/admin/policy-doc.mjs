@@ -10,6 +10,14 @@ import { isMain } from "../lib/is-main.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const POLICY_DOC = join(ROOT, "docs", "POLICY.md");
 
+// 11/12/2026 (punti aperti, punto 8): valore di una capacità — true ⇒ sì; { ambienti, verificato } ⇒ «sì in <tipi> (verificati)»;
+// altro ⇒ no (come hooks/lib/policy.mjs, granted).
+const cell = (v) => {
+  if (v === true) return "sì";
+  if (v && typeof v === "object" && Array.isArray(v.ambienti)) return `sì in ${v.ambienti.length > 1 ? `${v.ambienti.slice(0, -1).join(", ")} e ${v.ambienti.at(-1)}` : v.ambienti.join("")}${v.verificato === true ? " verificati" : ""}`;
+  return "no";
+};
+
 export function render(policy = JSON.parse(readFileSync(join(ROOT, "hooks", "lib", "policy-profiles.json"), "utf8"))) {
   const profiles = Object.keys(policy.profiles);
   const out = [
@@ -19,13 +27,14 @@ export function render(policy = JSON.parse(readFileSync(join(ROOT, "hooks", "lib
     "",
     "Il profilo della sessione lo decide il codice (`hooks/lib/policy.mjs`): produzione se l'ambiente è di tipo prod; piano se c'è un piano attivo; esplorazione se la modalità è esplorazione in sandbox o pre-produzione; altrimenti standard.",
     "",
+    ...(typeof policy.condizioni === "string" ? [policy.condizioni, ""] : []),
     "| Profilo | Quando |",
     "|---|---|",
     ...profiles.map((p) => `| ${p} | ${policy.profiles[p].quando} |`),
     "",
     `| Capacità | ${profiles.join(" | ")} |`,
     `|---|${profiles.map(() => "---").join("|")}|`,
-    ...Object.entries(policy.capabilities).map(([c, d]) => `| \`${c}\` — ${d} | ${profiles.map((p) => (policy.profiles[p][c] === true ? "sì" : "no")).join(" | ")} |`),
+    ...Object.entries(policy.capabilities).map(([c, d]) => `| \`${c}\` — ${d} | ${profiles.map((p) => cell(policy.profiles[p][c])).join(" | ")} |`),
     "",
   ];
   return out.join("\n");

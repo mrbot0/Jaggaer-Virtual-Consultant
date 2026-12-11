@@ -3,10 +3,16 @@
 //  - environments.yaml cambiato o sparito dopo `use env` ⇒ deny;
 //  - navigate: l'host deve essere in allowed_hosts dell'ambiente DICHIARATO
 //    (userinfo, suffissi, prefissi, IP, schemi non http(s), porte non dichiarate,
-//    redirect SSO verso host non in lista ⇒ deny "host non dichiarato");
+//    redirect SSO verso host non in lista ⇒ deny "host non dichiarato"), salvo dove la policy concede
+//    navigazione_libera (esplorazione: ogni URL) o host_non_dichiarati (standard e piano in sandbox e
+//    pre-produzione verificate, 11/12/2026: solo per host assenti da allowed_hosts; restano negati schemi,
+//    userinfo, IP letterali, nomi di rete locale, porte non predefinite, host nello stesso dominio
+//    registrabile dell'ambiente e host riservati — altri ambienti del cliente, come la produzione, con
+//    l'istantanea di /use env, e altri clienti del workspace; istantanea assente, voce di produzione
+//    cambiata o file illeggibile ⇒ eccezione sospesa);
 //  - dichiarato ma non verificato (env-check) ⇒ solo navigate e letture;
 //  - script nella pagina (evaluate_script, javascript_tool, browser_evaluate,
-//    initScript, run_code) ⇒ deny in ogni ambiente; `other` ⇒ deny;
+//    initScript, run_code) ⇒ deny fuori dall'esplorazione (piano attivo, altre modalità, produzione); `other` ⇒ deny;
 //  - file scritti dal server del browser solo nelle cartelle di lavoro;
 //  - browser_batch: ogni azione valutata in sequenza, basta un deny.
 // Giro di correzione 1 — origine verificata a ogni azione (C3, Minor 3):
@@ -17,7 +23,7 @@
 //  - azioni con effetto (input, click, upload, dialog, emulazione) e storia
 //    (back/forward/reload) richiedono un URL corrente NOTO su un host dichiarato
 //    e la stessa scheda della navigazione registrata; ignoto ⇒ deny "naviga prima";
-//  - URL corrente noto ma fuori lista ⇒ deny di ogni azione che non sia navigate.
+//  - URL corrente noto ma fuori lista ⇒ deny di ogni azione che non sia navigate (stessa eccezione di navigate).
 // Server MCP non da browser (I5): con un ambiente dichiarato, ogni mcp__* il cui
 // server non è in hooks/lib/mcp-allowlist.json (file del plugin) ⇒ deny.
 // Consentito = nessun output (un allow esplicito scavalcherebbe i permessi).
@@ -25,7 +31,7 @@ import { readFileSync, statSync, mkdirSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath, join as joinPath } from "node:path";
 import { callKey } from "../ref-history.mjs";
 import { guardContext, denyAudited } from "./common.mjs";
-import { browserGuarded, declaredEnvFresh, urlRefusal, outputRefusal, navigateCall, CORRECTED_FROM, SCRIPT_DENIED, claudeEffectRefusal } from "./browser.mjs";
+import { browserGuarded, declaredEnvFresh, urlRefusal, undeclaredContext, outputRefusal, writesRefusal, navigateCall, CORRECTED_FROM, SCRIPT_DENIED, claudeEffectRefusal } from "./browser.mjs";
 import { isBrowserTool, mcpServer } from "../browser-tools.mjs";
 import { updateSessionFile } from "../session-state.mjs";
 import { allows } from "../policy.mjs";
@@ -54,15 +60,24 @@ function check(ctx, env, a, st) {
   // Policy unica (hooks/lib/policy.mjs, profili in policy-profiles.json): nel profilo esplorazione (sandbox o pre-produzione,
   // nessun piano attivo) le capacità sotto sono concesse; produzione, piano e standard come prima. Restano sempre: i file
   // scritti dal server solo nelle cartelle di lavoro; cancellazioni e upload li decide guard-config-scope.
-  const can = (cap) => allows(ctx.session, cap, env.type);
+  // 11/12/2026 (punti aperti, punto 8, decisione dell'utente): host_non_dichiarati è concessa anche nei profili standard e
+  // piano con un ambiente sandbox o preprod VERIFICATO (policy-profiles.json): niente diniego «host non dichiarato» né «pagina
+  // corrente fuori dall'ambiente» per il solo host (schemi, credenziali nell'URL, IP letterali e host degli altri ambienti del
+  // cliente restano negati); in produzione e con un ambiente non verificato o di altro tipo resta com'era.
+  const can = (cap) => allows(ctx.session, cap, env.type, { verified: env.verified === true });
   if (a.kind === "other" && !can("strumenti_non_classificati")) return `strumento o parametri del browser non classificati (${a.tool ?? ctx.tool}${a.action ? ` action=${a.action}` : ""}${a.unknownKeys ? ` chiavi: ${a.unknownKeys.join(", ")}` : ""}): negato per default`;
   if (a.kind === "script" && !can("script_nella_pagina")) return SCRIPT_DENIED;
-  const out = outputRefusal(ctx, a.outputs, a);
+  // 11/12/2026 (punti aperti, punto 1): anche il file che il server scrive davvero (estensione imposta da chrome-devtools-mcp)
+  const out = outputRefusal(ctx, a.outputs, a) ?? writesRefusal(ctx, a);
   if (out) return out;
   const tab = a.tab ?? null;
   const freeNav = can("navigazione_libera");
+  // host riservati (altri ambienti del cliente, altri clienti, istantanea di /use env): letti solo se l'host non è in lista,
+  // una volta per chiamata (undeclaredContext in browser.mjs)
+  let reserved;
+  const undeclaredOk = can("host_non_dichiarati") ? () => (reserved === undefined ? (reserved = undeclaredContext(ctx, env)) : reserved) : null;
   if (a.kind === "navigate" && !a.history) {
-    const r = freeNav ? null : urlRefusal(a.url, env, { customer: ctx.customer });
+    const r = freeNav ? null : urlRefusal(a.url, env, { customer: ctx.customer, undeclaredOk });
     if (r) return r;
     if (a.switches) { st.url = null; st.tab = null; } else { st.url = hrefOf(a.url); st.tab = tab; }
     st.changed = true;
@@ -70,7 +85,7 @@ function check(ctx, env, a, st) {
   }
   // l'URL corrente, se noto, deve essere di un host dichiarato
   if (st.url && !freeNav) {
-    const r = urlRefusal(st.url, env, { remedy: false });
+    const r = urlRefusal(st.url, env, { remedy: false, undeclaredOk });
     if (r) return `pagina corrente fuori dall'ambiente dichiarato (${r}): torna su un host dichiarato con ${navigateCall(ctx, a, env) ?? "navigate"}`;
   }
   if (a.kind === "read") {

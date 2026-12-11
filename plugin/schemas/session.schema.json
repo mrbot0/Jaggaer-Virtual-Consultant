@@ -12,7 +12,7 @@
     "session_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
     "customer": { "type": "string", "pattern": "^[A-Z0-9]{4}$" },
     "scope": { "enum": ["CAT", "SRC", "VEN", "CON", "P2P", "INV", "QLT", "ANL", "ADM", "XSC", null] },
-    "mode": { "enum": ["nrt", "config", "ops", "diag", "esplorazione"], "description": "esplorazione (esplorazione libera, 26/10/2026): in sandbox e pre-produzione, senza piano attivo, aperta dalla frase dell'utente ESPLORA SANDBOX|PREPROD (COMPLETA sinonimo): click, valori di prova, salvataggi, invii, conferme dei dialoghi, in audit; mai cancellazioni, upload, script, strumenti non classificati, produzione." },
+    "mode": { "enum": ["nrt", "config", "ops", "diag", "esplorazione"], "description": "esplorazione (esplorazione libera, 26/10/2026): in sandbox e pre-produzione, senza piano attivo, aperta dalla frase dell'utente ESPLORA SANDBOX|PREPROD (COMPLETA sinonimo): click, valori di prova, salvataggi, invii, conferme dei dialoghi, in audit; mai cancellazioni, upload, strumenti non classificati, produzione; gli script nella pagina sono ammessi solo qui." },
     "env": {
       "type": ["object", "null"],
       "description": "Ambiente dichiarato (use env <id>) e verificato (env-check --write-session, §51.2). Copia della dichiarazione di environments.yaml (e di remediation-scope.yaml) al momento di use env: i guard leggono solo session.json e confrontano gli hash con i file (cambiati ⇒ deny, riesegui use env). Cambiare ambiente azzera la verifica.",
@@ -30,7 +30,17 @@
         "declared_at": { "type": "string" },
         "verified": { "type": "boolean" },
         "verified_at": { "type": ["string", "null"] },
-        "signals": { "type": "object" }
+        "signals": { "type": "object" },
+        "reserved": {
+          "type": "object",
+          "description": "11/12/2026 (revisione di sicurezza del punto 8): istantanea presa da use env degli host riservati — allowed_hosts e host di base_url delle ALTRE voci di environments.yaml, produzione per prima — e impronta (sha256 del JSON canonico) di ogni voce di produzione. In sandbox e preprod verificate gli host non dichiarati non si negano tranne questi (uniti al file vivo e agli environments.yaml degli altri clienti); istantanea assente o voce di produzione cambiata ⇒ eccezione sospesa (hooks/lib/reserved-hosts.mjs, guards/browser.mjs).",
+          "required": ["hosts", "prod"],
+          "properties": {
+            "hosts": { "type": "array", "items": { "type": "object", "required": ["host", "env"], "properties": { "host": { "type": "string", "minLength": 1 }, "env": { "type": "string" }, "type": { "type": ["string", "null"] } } } },
+            "prod": { "type": "array", "items": { "type": "object", "required": ["id", "sha256"], "properties": { "id": { "type": "string" }, "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } } } },
+            "taken_at": { "type": "string" }
+          }
+        }
       }
     },
     "budget": {
