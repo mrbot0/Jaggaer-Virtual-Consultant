@@ -12,6 +12,11 @@ export function sleepSync(ms) { Atomics.wait(SLEEP_CELL, 0, 0, Math.max(1, Math.
 
 const RETRYABLE = new Set(["EPERM", "EACCES", "EBUSY"]);
 
+// 11/12/2026 (punti aperti, punto 5): scritture atomiche riuscite in questo processo. La memoria dei file di stato
+// (workspace.mjs, readStateText) lo confronta: dopo una scrittura del processo stesso si rilegge sempre.
+let atomicWrites = 0;
+export const atomicWriteCount = () => atomicWrites;
+
 // Scrive `data` in un temporaneo nella stessa cartella e lo rinomina sul
 // file finale: un lettore vede sempre il vecchio contenuto o il nuovo, mai
 // uno a metà. Su Windows il rename può fallire se il file è aperto altrove:
@@ -20,7 +25,7 @@ export function writeFileAtomic(file, data) {
   const tmp = `${file}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
   writeFileSync(tmp, data);
   for (let attempt = 0; ; attempt++) {
-    try { renameSync(tmp, file); return; } catch (err) {
+    try { renameSync(tmp, file); atomicWrites++; return; } catch (err) {
       if (!RETRYABLE.has(err.code) || attempt >= 20) {
         try { unlinkSync(tmp); } catch { /* già rimosso */ }
         throw err;

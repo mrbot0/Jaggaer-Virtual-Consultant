@@ -1,10 +1,10 @@
 // Dove sono le cose: radice del workspace (il repository di conoscenza),
 // radice del plugin, puntatore di sessione e session.json. Gli hook leggono
 // un solo file di stato (§49.2): niente DB, niente moduli pesanti.
-import { existsSync, readFileSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, realpathSync, statSync, openSync, fstatSync, closeSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeFileAtomic } from "./fsx.mjs";
+import { writeFileAtomic, atomicWriteCount } from "./fsx.mjs";
 import { parseSessionText } from "./session-state.mjs";
 
 export const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -39,9 +39,14 @@ export function pluginRoot(env = process.env) {
 // realpath di CLAUDE_PLUGIN_ROOT (impostato dall'host, non dal modello),
 // case-insensitive su Windows. Niente marcatori su file: un file piantato dal
 // modello in un workspace vero diventerebbe l'interruttore di tutti i guard.
+// 11/12/2026 (punti aperti, punto 5): il realpath riuscito resta in memoria per il
+// processo (ogni guard lo ricalcolava due volte, ~1 ms per chiamata); un errore no.
+const realMemo = new Map();
 const canon = (p) => {
-  let r;
-  try { r = realpathSync.native(p); } catch { r = resolve(p); }
+  let r = realMemo.get(p);
+  if (r === undefined) {
+    try { r = realpathSync.native(p); realMemo.set(p, r); } catch { r = resolve(p); }
+  }
   r = r.replace(/[\\/]+$/, "");
   return process.platform === "win32" ? r.replace(/\//g, "\\").toLowerCase() : r;
 };
@@ -60,6 +65,38 @@ export const invocationsFile = (ws, customer, sid) => join(sessionDir(ws, custom
 // Senza cliente il riassunto di compattazione vive accanto al puntatore.
 export const compactSummaryFile = (ws, customer, sid) => (customer ? join(sessionDir(ws, customer, sid), "compact-summary.md") : join(ws, ".jvc", "sessions", `${sid}.compact-summary.md`));
 
+// 11/12/2026 (punti aperti, punto 5): memoria per processo del testo dei file di
+// stato (puntatore, session.json). Ogni guard chiama loadHookState e un processo
+// hook rileggeva session.json 5–7 volte. Si riusa il testo solo se: la firma
+// (mtime, ctime, dimensione, inode, presa dal descrittore della lettura) è la
+// stessa; il processo non ha scritto con writeFileAtomic dopo la lettura; il file
+// era stato modificato almeno RACY_MS prima della lettura (una scrittura sul posto
+// entro la granularità della data, fino ai 2 s di FAT, potrebbe lasciare la stessa
+// firma). Si memorizza il testo, non l'oggetto: ogni chiamata fa il proprio
+// JSON.parse e la propria validazione, quindi oggetti nuovi ed esiti identici.
+// Errori mai in memoria: assente ⇒ null, altri errori risalgono come prima.
+const RACY_MS = 2000;
+const stateMemo = new Map();
+const sigOf = (st) => `${st.mtimeMs}|${st.ctimeMs}|${st.size}|${st.ino}`;
+function readStateText(file) {
+  const m = stateMemo.get(file);
+  if (m?.trusted && m.gen === atomicWriteCount()) {
+    let st;
+    try { st = statSync(file); } catch (err) { if (err.code === "ENOENT") { stateMemo.delete(file); return null; } throw err; }
+    if (sigOf(st) === m.sig) return m.text;
+  }
+  const gen = atomicWriteCount();
+  const readAt = Date.now();
+  let fd;
+  try { fd = openSync(file, "r"); } catch (err) { stateMemo.delete(file); if (err.code === "ENOENT") return null; throw err; }
+  try {
+    const st = fstatSync(fd);
+    const text = readFileSync(fd, "utf8");
+    stateMemo.set(file, { sig: sigOf(st), gen, trusted: st.mtimeMs < readAt - RACY_MS, text });
+    return text;
+  } catch (err) { stateMemo.delete(file); throw err; } finally { closeSync(fd); }
+}
+
 export function readCurrentSession(ws) {
   try {
     const s = readFileSync(currentSessionFile(ws), "utf8").trim();
@@ -71,8 +108,8 @@ export function readCurrentSession(ws) {
 // puntatore assente è "nessun cliente".
 export function readPointer(ws, sid) {
   if (!isSafeSessionId(sid)) return null;
-  let text;
-  try { text = readFileSync(pointerFile(ws, sid), "utf8"); } catch (err) { if (err.code === "ENOENT") return null; throw err; }
+  const text = readStateText(pointerFile(ws, sid));
+  if (text === null) return null;
   const p = JSON.parse(text);
   if (p.customer != null && !CUSTOMER_RE.test(p.customer)) throw new Error(`puntatore di sessione con cliente non valido: ${p.customer}`);
   return p;
@@ -105,8 +142,7 @@ export function loadHookState(input = {}, env = process.env) {
   if (!customer) return state;
   state.customer = customer;
   state.sessionFile = sessionFile(ws, customer, sid);
-  let text = null;
-  try { text = readFileSync(state.sessionFile, "utf8"); } catch (err) { if (err.code !== "ENOENT") throw err; }
+  const text = readStateText(state.sessionFile);
   // Predicato condiviso con la CLI (F1): JSON + schema + coerenza col puntatore.
   if (text != null) state.session = parseSessionText(text, { customer, sid });
   return state;
