@@ -1,6 +1,6 @@
 {
   "version": "3.5.0",
-  "generated_at": "2026-12-11T10:05:51.808Z",
+  "generated_at": "2026-12-11T10:13:54.421Z",
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "68ed6a62784b20af6dec87a13f8feda241e136b29f358b429cc07ed70c49a7b1",
@@ -580,6 +580,7 @@
     "scripts/ingest/lib/office.mjs": "8055a841912bec76b64e7c0a5813ae0edbb75889ab670f3414377ca5264a4315",
     "scripts/ingest/lib/parsed.mjs": "d16816a981b84889504240c55e5c67dc5da60f417d891215857cd9ca8389ed92",
     "scripts/ingest/lib/paths.mjs": "8ee1001475e906552cb2df745af1872dc76ba9b5bd1e2847be6e027720244d90",
+    "scripts/ingest/lib/symbol-fonts.mjs": "4b56cd63adb744344b0312133d580820e081ab8aad803f2ce5059b16ffe89aaf",
     "scripts/ingest/lib/xlsx-sheet.mjs": "8345d78718c63d13f063a0c844a9a05cbb2f93f75309133b3a0777aded1ef22e",
     "scripts/ingest/lib/xml.mjs": "7373c4ee1ea25da8825e42150eebe8be7d4c571d07e4f959c8b44a098ecf50fa",
     "scripts/ingest/lib/zip-write.mjs": "02553f5a2da8300e253e24311a7c44ed55be89f5e102545bdb17c0298eee18a8",
@@ -588,7 +589,7 @@
     "scripts/ingest/parse-docx.mjs": "42ac9c95575e1839f852c4b81d838e5475a5fd1fad0124f3f394fb51d360b405",
     "scripts/ingest/parse-email.mjs": "243a76ec1ef98849eb9414debca98e19b1e0057cdd630958656935ac7e187c5f",
     "scripts/ingest/parse-msg.mjs": "97e7049fcbb31e2bfb008b4f23e08d3d06f3a21b75b682eaef1eae3a7b992d7a",
-    "scripts/ingest/parse-pdf.mjs": "7f2a84920a6559f04e0329863392b95c00a14982f0cdd46acf3e45809ba428ba",
+    "scripts/ingest/parse-pdf.mjs": "0ce6af1b3489cd94e84da7a9ff988425403f3a67baff19a7c1c5453fa8182598",
     "scripts/ingest/parse-pptx.mjs": "754eaed3c0ddc2d1f1b0e281f0c48476730ccbd1ddee5ac3ec43182dc796879d",
     "scripts/ingest/parse-screenshots.mjs": "5af6c2f31490dab1da9f50d3d1b9bb922823080ad22c148f434b236daafd78bc",
     "scripts/ingest/parse-spec.mjs": "c4e72902711df3e3037062eb6fceb393aaf178073cb789e540e0cd54775b6265",
