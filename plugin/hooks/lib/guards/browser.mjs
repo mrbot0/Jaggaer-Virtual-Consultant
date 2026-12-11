@@ -3,7 +3,7 @@
 // configurazione copiati in session.env da `use env`.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { basename, isAbsolute, join, relative } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { guardContext, denyAudited } from "./common.mjs";
 import { allows } from "../policy.mjs";
 import { resolveTarget, subset } from "../paths.mjs";
@@ -123,16 +123,42 @@ const OUTPUT_NO = /(^|\/)(session\.json|approvals\.jsonl|invocations\.jsonl|curr
 // WP07 giro 3: il server ripete il nome del file nel risultato (prima del marcatore di pagina): mai a capo o controlli
 const OUTPUT_CONTROL = /[\u0000-\u001f\u007f\u0085\u2028\u2029]/;
 
-// Dove scriverebbe il server un file di output → { place, error? }: "invalid" (vuoto o non risolvibile), "control"
+// 11/12/2026 (punti aperti, punto 2): dove @playwright/mcp scrive un nome RELATIVO (codice dei server nella cache di npx).
+// 0.0.41, quella del plugin (.mcp.json, senza --output-dir): playwright/lib/mcp/browser/config.js, outputDir() =
+// <prima radice MCP del client>/.playwright-mcp (altrimenti la cartella temporanea) e resolveFile() = path.resolve(outputDir,
+// nome), rifiutando ciò che ne esce: un nome relativo, anche "customers/<C>/.sessions/…", finisce sotto .playwright-mcp.
+// 0.0.86 (@latest): playwright-core/lib/coreBundle.js, workspaceFile() = path.resolve(<prima radice>, nome); alcuni file
+// vanno sotto <radice>/.playwright-mcp. La prima radice è quella che Claude Code risponde a roots/list (non documentata: la
+// cwd o il workspace). Prima il guard risolveva i relativi rispetto alla cwd e consentiva una scrittura fuori dalla sessione.
+// Ora prova ogni base possibile e vuole che TUTTE diano un posto ammesso: per il server del plugin le .playwright-mcp, per gli
+// altri server Playwright (versione ignota) anche le radici. I percorsi assoluti si risolvono come prima.
+const OWN_PLAYWRIGHT = "mcp__plugin_jaggaer-virtual-consultant_playwright";
+function playwrightOf(ctx, a) {
+  if ((a?.family ?? ctx.call?.family) !== "playwright") return null;
+  return { own: (a?.server ?? ctx.call?.server) === OWN_PLAYWRIGHT };
+}
+function playwrightBases(ctx, own) {
+  const roots = [...new Set([ctx.cwd, ctx.ws].filter((r) => typeof r === "string" && r))];
+  return [...roots.map((r) => join(r, ".playwright-mcp")), ...(own ? [] : roots)];
+}
+
+// Dove scriverebbe il server un file di output → { place, error?, relative? }: "invalid" (vuoto o non risolvibile), "control"
 // (caratteri di controllo), "outside" (fuori dalle cartelle di lavoro della sessione o senza cliente/sessione), "state"
-// (dentro, ma su un file di stato: decisione di sicurezza, mai corretta), "ok".
-function placeOf(ctx, raw) {
+// (dentro, ma su un file di stato: decisione di sicurezza, mai corretta), "ok". `pw` (playwrightOf): nome relativo di
+// Playwright ⇒ tutte le basi possibili del server (relative: true).
+function placeOf(ctx, raw, pw = null) {
   if (typeof raw !== "string" || !raw.trim()) return { place: "invalid" };
   if (OUTPUT_CONTROL.test(raw)) return { place: "control" };
-  let T;
-  try { T = resolveTarget(raw, { cwd: ctx.cwd, ws: ctx.ws }); } catch (err) { return { place: "invalid", error: err.message }; }
-  const rels = [...T.ws];
-  if (!ctx.customer || !ctx.sid || rels.length === 0 || !rels.every((p) => OUTPUT_OK(ctx.customer, ctx.sid).some((g) => subset(p, g)))) return { place: "outside" };
+  const rel = !!pw && !isAbsolute(raw.replace(/\\/g, "/"));
+  const rels = [];
+  let unresolved = false;
+  for (const cwd of rel ? playwrightBases(ctx, pw.own) : [ctx.cwd]) {
+    let T;
+    try { T = resolveTarget(raw, { cwd, ws: ctx.ws }); } catch (err) { return { place: "invalid", error: err.message }; }
+    if (T.ws.size === 0) unresolved = true;
+    rels.push(...T.ws);
+  }
+  if (!ctx.customer || !ctx.sid || unresolved || !rels.every((p) => OUTPUT_OK(ctx.customer, ctx.sid).some((g) => subset(p, g)))) return { place: "outside", relative: rel };
   return rels.some((p) => OUTPUT_NO.test(p)) ? { place: "state" } : { place: "ok" };
 }
 export const outputPlace = (ctx, raw) => placeOf(ctx, raw).place;
@@ -163,8 +189,9 @@ export function fixedTarget(ctx, op, key, raw, ti = ctx.ti) {
 }
 
 // Chiamata corretta ESATTA per un file di output fuori dalla sessione (una sola azione, DevTools o Playwright) → testo |
-// null. DevTools: percorso assoluto nella cartella snapshots/. Playwright: percorso relativo alla cwd (il server salva i nomi
-// relativi sotto la sua cartella di output e rifiuta gli assoluti fuori da essa, @playwright/mcp 0.0.41).
+// null. Percorso assoluto nella cartella snapshots/. 11/12/2026 (punti aperti, punto 2): server Playwright del plugin ⇒ null
+// (0.0.41 scrive solo sotto la sua .playwright-mcp e rifiuta gli assoluti fuori da essa: nessuna chiamata Playwright scrive
+// nella sessione); altri server Playwright ⇒ assoluto (un relativo dipende dalla versione e dalla radice MCP, vedi placeOf).
 export function correctedOutputCall(ctx, a, raw) {
   if (!a || ctx.call?.actions || (a.tool != null && a.tool !== ctx.call?.tool)) return null;   // mai nei lotti
   const family = a.family ?? ctx.call?.family;
@@ -173,28 +200,32 @@ export function correctedOutputCall(ctx, a, raw) {
   if (!key) return null;
   let to = fixedTarget(ctx, a.op, key, raw);
   if (!to || outputPlace(ctx, to) !== "ok") return null;
-  if (family === "playwright") {
-    const rel = relative(ctx.cwd, to);
-    to = (!rel || rel.startsWith("..") || isAbsolute(rel) ? to : rel).replace(/\\/g, "/");
-  }
+  if (family === "playwright" && playwrightOf(ctx, a)?.own) return null;
   const call = `${ctx.tool} ${JSON.stringify({ ...ctx.ti, [key]: to })}`;
   return call.length <= 600 ? call : null;
 }
 
 // `a` (facoltativa): l'azione classificata, per scrivere nel motivo la chiamata corretta esatta.
 export function outputRefusal(ctx, outputs, a = null) {
+  const pw = playwrightOf(ctx, a);
   for (const raw of outputs ?? []) {
-    const { place, error } = placeOf(ctx, raw);
+    const { place, error, relative: rel } = placeOf(ctx, raw, pw);
     if (place === "ok") continue;
     if (place === "invalid") return error ? `percorso di output negato: ${error}` : "percorso di output non valido";
     if (place === "control") return `nome del file di output con caratteri di controllo o separatori di riga: ${JSON.stringify(raw)}`;
     // 18/11/2026 (ciclo di bug fixing): il motivo dice la cartella ASSOLUTA da usare (nelle sessioni reali l'agente scriveva
     // lo snapshot nella sua cartella temporanea, con il nome breve 8.3, e il motivo con <C>/<sid> non bastava a correggersi);
-    // 10/12/2026 (punto 3): se si può, anche la chiamata corretta esatta (Playwright: solo quella, il server rifiuta i
-    // percorsi assoluti fuori dalla sua cartella di output)
+    // 10/12/2026 (punto 3): se si può, anche la chiamata corretta esatta. 11/12/2026 (punti aperti, punto 2): Playwright del
+    // plugin ⇒ nessuna chiamata Playwright (0.0.41 scrive solo nella sua cartella di output): ometti filename o Chrome DevTools;
+    // altri server Playwright con un nome relativo ⇒ si spiega dove lo salverebbero e si chiede un assoluto.
     const fix = place === "outside" ? correctedOutputCall(ctx, a, raw) : null;
-    const playwright = (a?.family ?? ctx.call?.family) === "playwright";
-    const where = fix && playwright ? "" : ctx.customer && ctx.sid ? `; usa un percorso assoluto in ${join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid, "snapshots")} (take_snapshot) o altrove in ${join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid)}, con il nome lungo delle cartelle (niente nomi brevi 8.3 né collegamenti)` : "";
+    const session = !!(ctx.customer && ctx.sid);
+    const generic = session ? `; usa un percorso assoluto in ${sessionSnapshotsDir(ctx)} (take_snapshot) o altrove in ${join(ctx.ws, "customers", ctx.customer, ".sessions", ctx.sid)}, con il nome lungo delle cartelle (niente nomi brevi 8.3 né collegamenti)` : "";
+    const where = pw?.own
+      ? `; il server Playwright del plugin (@playwright/mcp 0.0.41) salva ogni file nella sua cartella di output (.playwright-mcp sotto la radice del progetto, anche i nomi relativi) e rifiuta i percorsi fuori da essa: ometti filename (il contenuto torna nella risposta)${session ? ` oppure usa take_screenshot o take_snapshot di Chrome DevTools con filePath in ${sessionSnapshotsDir(ctx)}` : ""}`
+      : pw
+        ? `${rel ? "; Playwright salva i nomi relativi sotto la sua cartella di output (.playwright-mcp) o sotto la radice del progetto, secondo la versione, non rispetto alla cwd" : ""}${fix ? "" : generic}`
+        : generic;
     return `il server del browser scriverebbe un file fuori dalle cartelle di lavoro della sessione (customers/<C>/.sessions/<sid>/, evidence/, runs/) o su un file di stato: ${raw}${where}${fix ? `; ripeti la chiamata così: ${fix}` : ""}`;
   }
   return null;

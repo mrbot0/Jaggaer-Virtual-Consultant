@@ -21,9 +21,9 @@
 // applica). Una chiamata con chiavi fuori dallo schema reale non si corregge.
 // Non corretti (il guard nega come prima): file di stato dentro le cartelle di lavoro (session.json, approvals.jsonl,
 // lock…: decisione di sicurezza), un file che il server scriverebbe su un file di stato cambiando l'estensione, caratteri di
-// controllo, percorsi non risolvibili, browser_batch, chiavi non classificate, Playwright (il server salva i nomi relativi sotto
-// la sua cartella di output e, nella 0.0.41 del plugin, rifiuta i percorsi assoluti fuori da essa: il motivo del diniego contiene
-// la chiamata corretta esatta, guards/browser.mjs).
+// controllo, percorsi non risolvibili, browser_batch, chiavi non classificate, Playwright (la 0.0.41 del plugin salva ogni file,
+// anche i nomi relativi, sotto <radice MCP>/.playwright-mcp e rifiuta i percorsi fuori da essa: nessun input Playwright scrive
+// nella sessione; il motivo del diniego dice di omettere filename o di usare Chrome DevTools, guards/browser.mjs).
 import { join } from "node:path";
 
 // operazione di Chrome DevTools → parametri di output correggibili (schema reale dei server dichiarati dal plugin)

@@ -107,12 +107,17 @@ test("punto 2: dopo la correzione observe-append legge il file corretto, sia che
   assert.equal(readSession(ws).browser?.snapshot?.names?.["1_2"], undefined);
 });
 
-test("punto 2: Playwright (il server salva sotto la sua cartella di output) ⇒ niente riscrittura, ma il motivo contiene la chiamata corretta esatta", () => {
+// 11/12/2026 (punti aperti, punto 2): la chiamata relativa che il motivo suggeriva ("customers/ACME/.sessions/…") con la 0.0.41
+// del plugin finiva in <radice>/.playwright-mcp/customers/… (config.js, resolveFile): ora il motivo dice di omettere filename o
+// di usare Chrome DevTools nella cartella snapshots/ (test/hooks/playwright-output.test.mjs).
+test("punto 2: Playwright del plugin (il server salva solo sotto la sua cartella di output) ⇒ niente riscrittura, il motivo dice cosa fare senza una chiamata Playwright", () => {
   const ws = envWs({ env: "sandbox", scope: "ADM" });
   const r = pre(ws, `${PW}take_screenshot`, { filename: outside(), type: "png" });
   assert.equal(decisionOf(r), "deny");
   assert.equal(hso(r).updatedInput, undefined);
-  assert.ok(reasonOf(r).includes(`${PW}take_screenshot {"filename":"customers/ACME/.sessions/sess-1/snapshots/pagina.md","type":"png"}`), reasonOf(r));
+  assert.match(reasonOf(r), /ometti filename/);
+  assert.ok(reasonOf(r).includes(snapDir(ws)), reasonOf(r));
+  assert.ok(!reasonOf(r).includes(`${PW}take_screenshot {`), reasonOf(r));
 });
 
 // ---- punto 3 ----

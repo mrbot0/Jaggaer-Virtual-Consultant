@@ -1,6 +1,6 @@
 {
   "version": "3.5.0",
-  "generated_at": "2026-12-11T10:31:19.635Z",
+  "generated_at": "2026-12-11T10:39:40.922Z",
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "68ed6a62784b20af6dec87a13f8feda241e136b29f358b429cc07ed70c49a7b1",
@@ -272,7 +272,7 @@
     "hooks/lib/browser-tools.mjs": "4ae24b61d5735a46d59a9619ff780e0684b9dd4b7d36536ecaafa4578fd6b1db",
     "hooks/lib/compile-cache.mjs": "5d9875b8a25b321b72ef57d475cb4f6476f94c4765cb97ca6570eec04a973b5d",
     "hooks/lib/control.mjs": "26b9f9930214c7d6b983e40de5549ef57830812fef18262aacbac84cedb60066",
-    "hooks/lib/corrections.mjs": "f7c9384264223c0f6d83c088e43e3f53eb1697d30960a4d45d5b4459b1ded8d0",
+    "hooks/lib/corrections.mjs": "c1fcf52940fd632af3a364beeb3a23236830e281f530f84cd874262106790a77",
     "hooks/lib/deny-hints.mjs": "3c23f27ccc44054435f8390997f7e55d6556b7ed312b7fc6d9ceae03812e4900",
     "hooks/lib/deny-rules.mjs": "b68170654849127e383942f57f9d5f1857cc35981a8f3bbf1d1b4d344006345a",
     "hooks/lib/dispatch-table.json": "02173267533e7d7e531bda929a15ce8163fa2eeaed6587438fc8c58cb1562702",
@@ -286,7 +286,7 @@
     "hooks/lib/generated/error-patterns.mjs": "b87dcabde37be4f5b0b8796c67d761830e9dadc1ce96262a39ae03e31de1b90a",
     "hooks/lib/generated/session-validate.mjs": "9514f4ed100dd1b2b16a4b3f4c22aac1bbf6e0f20a7daae271ac91cfba823b4e",
     "hooks/lib/guards/alm-write.mjs": "03382bd52cf4e3de7a537f2e1eaa3ee769917547083008dec9471839ebdbad99",
-    "hooks/lib/guards/browser.mjs": "0326a4fbd4fdce7f3fa164e8d980141dbb6dca0c5e3ea82bd523898e5fa99d3f",
+    "hooks/lib/guards/browser.mjs": "22968ccac2407539edc820724cc5894081520c31c683b3dcdcc32cfe4f8c4282",
     "hooks/lib/guards/budget.mjs": "4c4d491d2ed45ff2663e88e9e8d4960daa374029fe936efa53eac68aa51eef33",
     "hooks/lib/guards/common.mjs": "de8994f4c53d06d1e81cc50d7d9d560e6903d45a1a2e4f751437026cd1ee24ca",
     "hooks/lib/guards/config-scope.mjs": "643c4857166a554e0704b523e46f75379b651967c00baabd41a85e61cb3dce41",
