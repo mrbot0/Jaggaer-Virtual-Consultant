@@ -20,6 +20,7 @@ import { evaluateCriterion, matchesSignature, jaccard, checkCluster, validateClu
 import { evaluate, loadTable, writeDecision } from "../decide/dt-eval.mjs";
 import { parseCode } from "./codes.mjs";
 import { hasParsedMandatory } from "./validate-fld.mjs";
+import { backcheck, dbLookup } from "./backcheck.mjs";
 import { isMain } from "../lib/is-main.mjs";
 import { parseArgs, fail } from "../lib/args.mjs";
 
@@ -133,6 +134,31 @@ function draftItem(db, root, itemCode) {
   return { obj, file: kbf };
 }
 
+// 11/12/2026 (pa-2, punto aperto 5): il back-check di fondatezza (§19.14, scripts/kb/backcheck.mjs) è un prerequisito
+// dell'ammissione: «ogni item digerito passa il back-check prima del validatore». Prima admit non lo eseguiva né ne
+// verificava l'esito: una bozza che citava un'unità inesistente o affermava ciò che il testo citato non dice entrava in
+// kb/ clusterizzata. Ora admit lo esegue (deterministico, sulle unità del DB) prima di DT-005 quando l'item è una bozza del
+// digester, cita unità (U.…) o è `digerito` da documenti (F15 non empirica); bloccato ⇒ AdmissionError «bloccato» con le
+// affermazioni non supportate, nessuna DEC (DT-005 non si valuta), evento admit-denied. Non applicabile agli item senza
+// unità citate e non digeriti da documenti (empirici dell'esplorazione, item già validati): l'esito lo dice.
+const citesUnit = (u) => /^U\./.test(String(u ?? ""));
+export function backcheckRequired(item, { draft = false } = {}) {
+  if (draft) return "bozza del digester";
+  if ((item?.sources ?? []).some((s) => citesUnit(typeof s === "string" ? s : s?.unit))
+    || Object.values(item?.attribute_sources ?? {}).some((l) => [].concat(l).some(citesUnit))
+    || (item?.claims ?? []).some((c) => [].concat(c?.units ?? []).some(citesUnit))) return "cita unità documentali";
+  if (item?.facets?.F12 === "digerito" && ![].concat(item.facets.F15 ?? []).includes("empirica")) return "digerito da documenti";
+  return null;
+}
+export function admissionBackcheck(db, item, { draft = false } = {}) {
+  const why = backcheckRequired(item, { draft });
+  if (!why) return { outcome: "non applicabile", reason: "nessuna unità citata e item non digerito da documenti (empirico o già validato)" };
+  const r = backcheck(item, dbLookup(db));
+  const unsupported = r.results.filter((x) => x.verdict === "non-supportata")
+    .map((x) => ({ attribute: x.attribute, reason: x.reason ?? `il testo citato non la dice${x.missing_codes ? ` (codici assenti: ${x.missing_codes.join(", ")})` : ""}` }));
+  return { outcome: r.outcome, required_because: why, counts: r.counts, ...(r.review.length ? { review: r.review } : {}), ...(unsupported.length ? { unsupported } : {}) };
+}
+
 export function admit(db, clusterCode, itemCode, { root, customer, agent = "cluster-validator", session = null, priors = {}, now } = {}) {
   const at = nowIso(now);
   if (!root) throw new UsageError("admit richiede root (cartella del cliente: item e decisions/)");
@@ -150,6 +176,15 @@ export function admit(db, clusterCode, itemCode, { root, customer, agent = "clus
     const other = db.prepare(`select m.cluster_code from cluster_members m join clusters c on c.code = m.cluster_code
       where c.family = ? and m.item_code = ? and m.cluster_code <> ?`).get(cluster.family, itemCode, clusterCode);
     if (other) throw new PolicyError(`${itemCode} è già in ${other.cluster_code}: un FLD sta in esattamente un cluster ${cluster.family} (§19.6.3)`);
+  }
+  const bc = admissionBackcheck(db, item, { draft: !!draft });
+  if (bc.outcome === "bloccato") {
+    const list = bc.unsupported.map((u) => `${u.attribute} (${u.reason})`).join("; ");
+    db.transaction(() => logEvent(db, { at, op: "admit-denied", cluster: clusterCode, item: itemCode, reason: `back-check non superato: ${list}`, payload: { backcheck: bc } }))();
+    const err = new AdmissionError("bloccato", "backcheck:non-supportata", bc.unsupported[0].attribute,
+      `${itemCode} non entra in ${clusterCode}: back-check non superato (§19.14), ${bc.unsupported.length} affermazioni non supportate dal testo citato: ${list}. Correggi la citazione o marca l'affermazione derived con la regola, poi riesegui il back-check`);
+    err.backcheck = bc;
+    throw err;
   }
   const j = judgeAdmission(cluster, item, { priors });
   let decCode = null;
@@ -178,7 +213,7 @@ export function admit(db, clusterCode, itemCode, { root, customer, agent = "clus
         status = ADMITTED_STATUS;
       }
       db.prepare("insert or ignore into cluster_members(cluster_code,item_code,admitted_at,decision_code) values (?,?,?,?)").run(clusterCode, itemCode, at, decCode);
-      logEvent(db, { at, op: "admit", cluster: clusterCode, item: itemCode, decision: decCode, payload: { dt: j.dt } });
+      logEvent(db, { at, op: "admit", cluster: clusterCode, item: itemCode, decision: decCode, payload: { dt: j.dt, backcheck: bc.outcome } });
     } else {
       logEvent(db, { at, op: "admit-denied", cluster: clusterCode, item: itemCode, reason: `${j.verdict}: ${j.rule}`, decision: decCode, payload: { dt: j.dt } });
     }
@@ -186,9 +221,32 @@ export function admit(db, clusterCode, itemCode, { root, customer, agent = "clus
   if (j.verdict !== "ammesso") {
     const err = new AdmissionError(j.verdict, j.rule, j.criterion, `${itemCode} non entra in ${clusterCode}: ${j.verdict}, criterio ${j.criterion} (nel dubbio non entra)`);
     err.dec_code = decCode;
+    err.backcheck = bc;
     throw err;
   }
-  return { ok: true, verdict: j.verdict, rule: j.rule, cluster: clusterCode, item: itemCode, dec_code: decCode, dt: j.dt, status, ...(materialized ? { materialized } : {}) };
+  return { ok: true, verdict: j.verdict, rule: j.rule, cluster: clusterCode, item: itemCode, dec_code: decCode, dt: j.dt, status, backcheck: bc, ...(materialized ? { materialized } : {}) };
+}
+
+// Lotto (pa-2, punto 5): `admit <CL> <item> <item>…` — ogni item è valutato da solo (stesse regole di admit, la sua DEC);
+// i non ammessi sono riportati con il motivo e gli altri proseguono. Un errore che vale per tutto il lotto (cluster
+// inesistente o chiuso, root mancante) si solleva prima di valutare gli item.
+export function admitBatch(db, clusterCode, itemCodes, opts = {}) {
+  if (!opts.root) throw new UsageError("admit richiede root (cartella del cliente: item e decisions/)");
+  const cluster = loadCluster(db, clusterCode);
+  if (["fuso", "deprecato"].includes(cluster.status)) throw new PolicyError(`cluster ${clusterCode} non ammette membri (stato ${cluster.status})`);
+  const admitted = [];
+  const notAdmitted = [];
+  for (const code of [...new Set(itemCodes)]) {
+    try {
+      const r = admit(db, clusterCode, code, opts);
+      admitted.push({ item: code, dec_code: r.dec_code, status: r.status, backcheck: r.backcheck.outcome, ...(r.backcheck.review ? { review: r.backcheck.review } : {}), ...(r.materialized ? { materialized: r.materialized } : {}) });
+    } catch (e) {
+      if (e instanceof AdmissionError) notAdmitted.push({ item: code, verdict: e.verdict, rule: e.rule, criterion: e.criterion, reason: e.message, ...(e.dec_code ? { dec_code: e.dec_code } : {}), ...(e.backcheck ? { backcheck: e.backcheck } : {}) });
+      else if (e instanceof PolicyError || e instanceof NotFoundError || e instanceof UsageError) notAdmitted.push({ item: code, verdict: e instanceof NotFoundError ? "inesistente" : "rifiuto", reason: e.message });
+      else throw e;
+    }
+  }
+  return { ok: notAdmitted.length === 0, ...(notAdmitted.length ? { partial: true } : {}), cluster: clusterCode, admitted, not_admitted: notAdmitted };
 }
 
 export function reject(db, clusterCode, itemCode, { reason, now } = {}) {
@@ -334,7 +392,10 @@ export function deprecate(db, code, { now } = {}) {
 const HELP = `uso: node scripts/kb/cluster.mjs <comando> [argomenti] --db <file> [--json] [--help]
 
 Comandi (§7.3):
-  admit <CL-…> <codice-item> [--root <dir cliente>] [--customer ACME]     ammissione con DT-005 (scrive la DEC)
+  admit <CL-…> <codice-item> [<codice-item>…] [--root <dir cliente>] [--customer ACME]
+            ammissione con DT-005 (scrive la DEC), preceduta dal back-check T0 (§19.14) per le bozze del digester e gli
+            item che citano unità: bloccato ⇒ non entra (verdict bloccato, affermazioni non supportate, nessuna DEC).
+            Più item: lotto — i non ammessi in not_admitted con il motivo, gli altri entrano (exit 2 se qualcuno resta fuori)
   reject <CL-…> <codice-item> --reason "<motivo>"                        rigetto motivato
   merge <CL-a> <CL-b>                                                    fusione se sovrapposizione > 70%
   split <CL-…> --facet Fn                                                proposta di scissione (> 40 membri, varianza alta)
@@ -345,8 +406,9 @@ Comandi (§7.3):
   deprecate <CL-…>                                                       deprecazione (vuoto per 2 digestioni)
   check [--clusters <dir>]                                               RC-01..RC-10 sul catalogo di file
 
-Exit code: 0 ok · 1 errore utente (argomenti, cluster o item inesistente) · 2 errore di sistema ·
-3 rifiuto di policy (non ammesso: nel dubbio non entra; fusione/scissione/deprecazione non consentite).`;
+Exit code: 0 ok · 1 errore utente (argomenti, cluster o item inesistente) · 2 errore di sistema, o lotto parziale
+(admit con più item: qualcuno non ammesso, ok:false partial:true) · 3 rifiuto di policy (non ammesso: back-check
+bloccato, nel dubbio non entra; fusione/scissione/deprecazione non consentite).`;
 
 function checkCatalog(dir) {
   const files = [];
@@ -386,7 +448,13 @@ function main(argv) {
   try {
     const [a, b] = positional;
     switch (cmd) {
-      case "admit": return out(admit(db, a, b, { root: rootFromDb(opts), customer: opts.customer, agent: opts.agent ?? "cluster-validator", session: opts.session ?? null }));
+      case "admit": {
+        const aopts = { root: rootFromDb(opts), customer: opts.customer, agent: opts.agent ?? "cluster-validator", session: opts.session ?? null };
+        if (positional.length === 2) return out(admit(db, a, b, aopts));
+        const r = admitBatch(db, a, positional.slice(1), aopts);
+        console.log(JSON.stringify(r));
+        return r.ok ? 0 : 2;
+      }
       case "reject": return out(reject(db, a, b, { reason: opts.reason }));
       case "merge": return out(merge(db, a, b));
       case "split": return out(split(db, a, { facet: opts.facet }));
@@ -397,7 +465,7 @@ function main(argv) {
     }
     return 1;
   } catch (e) {
-    if (e instanceof AdmissionError) return fail(asJson, 3, e.message, { verdict: e.verdict, rule: e.rule, criterion: e.criterion, dec_code: e.dec_code });
+    if (e instanceof AdmissionError) return fail(asJson, 3, e.message, { verdict: e.verdict, rule: e.rule, criterion: e.criterion, dec_code: e.dec_code, ...(e.backcheck ? { backcheck: e.backcheck } : {}) });
     if (e instanceof UsageError) return fail(asJson, 1, e.message);
     if (e instanceof PolicyError) return fail(asJson, 3, e.message);
     if (e instanceof NotFoundError) return fail(asJson, 1, e.message);

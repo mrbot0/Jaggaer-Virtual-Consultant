@@ -12,11 +12,13 @@
 // CLI: node scripts/kb/coverage-report.mjs --db <file> --scope <S> [--customer ACME] [--plan] [--json]
 //      (anche: node scripts/kb/kb.mjs epistemic --scope <S> [--plan] --db <file>)
 import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import YAML from "yaml";
 import { openDb } from "./db.mjs";
 import { coverage } from "./epistemic.mjs";
 import { identityCoverage } from "./identity.mjs";
-import { SCOPES, parseCode } from "./codes.mjs";
+import { SCOPES, parseCode, isValidCode } from "./codes.mjs";
+import { rootFromDb } from "../lib/root-from-db.mjs";
 import { isMain } from "../lib/is-main.mjs";
 import { parseArgs, fail } from "../lib/args.mjs";
 
@@ -44,21 +46,35 @@ export function subjectsOf(db, scope, { customer = null } = {}) {
 // WP10a giro 1 (I4, §56.3 `kb epistemic <soggetto>`): il profilo epistemico di UN soggetto — K per genere di fonte,
 // forma, CTR aperte, attributi attesi mancanti (gap) e il prossimo passo (osservazione R0, domande, CTR da risolvere).
 // Stessa fonte del report per scope: EPI dal DB (tabella epistemic), altrimenti la copertura della digestione guidata,
-// altrimenti ignoto con tutti i gap. Codice inesistente ⇒ Error "non trovato".
-export function subjectProfile(db, code) {
+// altrimenti ignoto con tutti i gap. Codice non valido ⇒ Error "codice non valido"; valido ma inesistente ⇒ "non trovato".
+// 11/12/2026 (pa-2, punto aperto 4): un codice nuovo è un caso valido, non un errore. Prima uscivano con 1 l'item appena
+// ammesso di un tipo senza attributi attesi (RUL, TPL, GLS, INV, CAP, PSP…: 19 tipi su 40, «il tipo X non ha attributi
+// attesi») e la bozza del digester senza copertura registrata («soggetto non trovato»). Ora: tipo senza attributi attesi
+// ⇒ profilo vuoto (forma null, nessun gap); bozza in <root>/_inbox/<S>/digested/ senza copertura ⇒ «in digestione»,
+// ignoto con tutti i gap; in entrambi i casi, e per l'item senza EPI né copertura, `history: "nessuna storia"`.
+// `root` = cartella del cliente (dove stanno le bozze); senza root la bozza non si vede.
+export function subjectProfile(db, code, { root = null } = {}) {
   let it = db.prepare("select code, type, scope, customer, status from items where code=?").get(code);
   // 18/11/2026 (ciclo di bug fixing): il soggetto in digestione (bozza in _inbox, non ancora in items) con la copertura già
   // registrata da digest-plan record-answers ha un profilo: la forma dopo la digestione (shape_after della traccia) si
-  // legge da lì. Prima: «soggetto non trovato». Un codice senza item né copertura resta non trovato.
-  if (!it && db.prepare("select 1 from attribute_coverage where subject_code=? limit 1").get(code)) {
+  // legge da lì. Prima: «soggetto non trovato». Un codice senza item, copertura né bozza resta non trovato.
+  if (!it) {
+    if (!isValidCode(code)) throw new Error(`codice non valido: ${code} (atteso <S|C|L>.<CLIENTE>.<SCOPE>.<TIPO>.<nnnn> con scope e tipo del registro)`);
     const p = parseCode(code);
-    if (p) it = { code, type: p.type, scope: p.scope, customer: p.customer, status: "in digestione" };
+    const hasCoverage = !!db.prepare("select 1 from attribute_coverage where subject_code=? limit 1").get(code);
+    const hasDraft = !hasCoverage && !!root && existsSync(join(root, "_inbox", p.scope, "digested", `${code}.yaml`));
+    if (hasCoverage || hasDraft) it = { code, type: p.type, scope: p.scope, customer: p.customer, status: "in digestione" };
   }
   if (!it) throw new Error(`soggetto non trovato: ${code}`);
   const expected = EXPECTED[it.type];
-  if (!expected) throw new Error(`il tipo ${it.type} non ha attributi attesi: nessuna copertura epistemica per ${code}`);
   const e = db.prepare("select * from epistemic where subject_code=?").get(code);
   const rows = db.prepare("select attribute, genre, answered, contradiction from attribute_coverage where subject_code=?").all(code);
+  if (!expected) {
+    const base = { code, type: it.type, scope: it.scope, customer: it.customer, status: it.status };
+    const none = `nessun attributo atteso per il tipo ${it.type} (schemas/expected-attributes.yaml): nessuna copertura epistemica da misurare, niente da osservare o chiedere`;
+    if (e?.shape) return { ...base, k_tech: e.k_tech ?? 0, k_use: e.k_use ?? 0, k_obs: e.k_obs ?? 0, k_exec: e.k_exec ?? 0, shape: e.shape, open_contradictions: e.open_contradictions ?? 0, gaps: [], source: "epistemic", next: none };
+    return { ...base, k_tech: 0, k_use: 0, k_obs: 0, k_exec: 0, shape: null, open_contradictions: rows.filter((x) => x.contradiction).length, gaps: [], source: "nessuna", history: "nessuna storia", next: none };
+  }
   const answered = new Set(rows.filter((r) => r.answered).map((r) => r.attribute));
   let p;
   if (e?.shape) {
@@ -81,7 +97,7 @@ export function subjectProfile(db, code) {
       : p.shape === "empirico" ? "cercare la fonte tecnica o d'uso che conferma ciò che si è visto (digestione mirata)"
         : p.shape === "contraddittorio" ? "risolvere le contraddizioni aperte prima di agire (DT-011)"
           : `chiedere all'utente gli attributi mancanti (${p.gaps.join(", ")}) o osservare il soggetto`;
-  return { code, type: it.type, scope: it.scope, customer: it.customer, status: it.status, ...p, next };
+  return { code, type: it.type, scope: it.scope, customer: it.customer, status: it.status, ...p, ...(p.source === "nessuna" ? { history: "nessuna storia" } : {}), next };
 }
 
 export function report(db, { scope, customer = null, date = new Date().toISOString().slice(0, 10) } = {}) {
@@ -141,22 +157,26 @@ export function formatReport(r, p = null) {
 export function formatSubject(s) {
   const k = (v) => (v == null ? "—" : Number(v).toFixed(2));
   return [`COPERTURA EPISTEMICA — ${s.code} (${s.type}, scope ${s.scope})`,
-    `Forma      ${s.shape} (fonte: ${s.source})${s.open_contradictions ? ` · CTR aperte ${s.open_contradictions}` : ""}`,
+    `Forma      ${s.shape ?? "—"} (fonte: ${s.source})${s.open_contradictions ? ` · CTR aperte ${s.open_contradictions}` : ""}${s.history ? ` · ${s.history}` : ""}`,
     `K          tecnica ${k(s.k_tech)} · d'uso ${k(s.k_use)} · osservata ${k(s.k_obs)} · esercitata ${k(s.k_exec)}${s.k_user != null ? ` · utente ${k(s.k_user)}` : ""}`,
     `Gap        ${s.gaps.length ? s.gaps.join(", ") : "nessuno"}`,
     `Prossimo   ${s.next}`].join("\n");
 }
 
 const HELP = `uso: node scripts/kb/coverage-report.mjs --db <knowledge.db> --scope <SCOPE> [--customer ACME] [--plan] [--json] [--help]
-     node scripts/kb/coverage-report.mjs --db <knowledge.db> <codice del soggetto> [--json]
+     node scripts/kb/coverage-report.mjs --db <knowledge.db> <codice del soggetto> [--root <dir cliente>] [--json]
      (node scripts/kb/kb.mjs epistemic --scope <SCOPE> [--plan] --db <knowledge.db> · kb.mjs epistemic <codice> --db <knowledge.db>)
 
 Per soggetto (§56.3): K per genere di fonte, forma, CTR aperte, attributi attesi mancanti e il prossimo passo.
+Un codice nuovo (appena ammesso, bozza del digester in _inbox senza copertura) è valido: profilo vuoto con
+"nessuna storia" ed exit 0; un tipo senza attributi attesi ha forma nulla e nessun gap. --root <dir cliente> (default
+customers/<C> se --db è il knowledge.db del cliente del codice) serve a vedere le bozze.
 
 Report di copertura epistemica per scope (§9.6): per tipo, soggetti per forma e K medi; riga "identità dei dati"
 (carta d'identità dei FLD); --plan: osservazioni R0 per i soggetti libreschi e domande per gli ignoti (§34.2).
 
-Exit code: 0 ok · 1 errore utente (argomenti, scope sconosciuto, DB assente) · 2 errore di sistema.`;
+Exit code: 0 ok (anche un soggetto senza storia) · 1 errore utente (argomenti, scope sconosciuto, DB assente, codice
+non valido o inesistente) · 2 errore di sistema.`;
 
 export function main(argv) {
   const { opts, positional } = parseArgs(argv, { flags: ["plan"] });
@@ -168,7 +188,8 @@ export function main(argv) {
     let db;
     try { db = openDb(opts.db ?? "knowledge.db", { createIfMissing: false }); } catch (e) { return fail(asJson, 1, e.message); }
     try {
-      const s = subjectProfile(db, subject);
+      // la bozza si cerca solo nella cartella del cliente del codice: --root, o customers/<C>/ se --db è il suo knowledge.db
+      const s = subjectProfile(db, subject, { root: rootFromDb({ root: opts.root, db: opts.db, customer: parseCode(subject)?.customer }) });
       console.log(asJson ? JSON.stringify({ ok: true, subject: s }) : formatSubject(s));
       return 0;
     } catch (e) { return fail(asJson, 1, e.message ?? String(e)); }

@@ -17,6 +17,7 @@ import { readEvents, reduce, workflowFile, appendEvent } from "../admin/workflow
 import { classifyOutcome, matchesExpected } from "./outcome.mjs";
 import { openDb } from "../kb/db.mjs";
 import { readDataFile, readTextFile, inputBase } from "../lib/text-file.mjs";
+import { runResults } from "../lib/run-results.mjs";
 
 export class ReportError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 const TEMPLATES = new URL("../../templates/", import.meta.url);
@@ -40,6 +41,28 @@ export function reportTemplate(kind, { template } = {}) {
 export function fill(tpl, values) {
   const body = tpl.replace(/^<!--[\s\S]*?-->\s*/, "");
   return body.replace(/\{\{(\w+)\}\}/g, (_, k) => (values[k] == null || values[k] === "" ? "—" : String(values[k])));
+}
+
+// 11/12/2026 (pa-2, punto aperto 6): il report di test non leggeva gli esiti del run. step-check scrive a piano completato
+// o fermato runs/<RUN>/results/<plan_id>.yaml (status green | yellow | stopped; WP09b: un run di select-suite esegue più
+// casi), ma results/failures/verdict venivano solo dalla classificazione della sessione (un caso: pass 1 / fail 0 anche
+// con piani fermati nel run). Ora, se il run ha esiti: un piano per riga — green ⇒ pass, stopped ⇒ fail (da classificare
+// con /nrt triage), yellow ⇒ inconcludente, esito illeggibile ⇒ inconcludente e riportato; il piano della sessione (--plan,
+// o il piano attivo se è fra gli esiti) segue la classificazione della sessione (§29.9). Senza esiti: come prima.
+const RUN_STATUS = Object.freeze({ green: "pass", stopped: "fail", yellow: "inconclusive" });
+function runPlanResults(ws, C, runId, { sessionPlan, explicitPlan, cls }) {
+  if (!runId) return null;
+  const errors = [];
+  const rows = runResults(ws, C, { errors }).filter((r) => r.run === runId);
+  const unreadable = errors.filter((e) => e.run === runId);
+  if (!rows.length && !unreadable.length) return null;
+  const fromCls = cls.completion ? "pass" : cls.outcome === "ERROR-BLOCKING" ? "fail" : "inconclusive";
+  const plans = rows.map((r) => (r.plan_id === sessionPlan
+    ? { plan_id: r.plan_id, status: r.status || "ignoto", result: fromCls, class: cls.outcome, completed_at: r.completed_at }
+    : { plan_id: r.plan_id, status: r.status || "ignoto", result: RUN_STATUS[r.status] ?? "inconclusive", completed_at: r.completed_at }));
+  for (const e of unreadable) plans.push({ plan_id: e.plan_id ?? "result.yaml", status: "illeggibile", result: "inconclusive", error: e.error });
+  if (explicitPlan && !plans.some((p) => p.plan_id === explicitPlan)) plans.push({ plan_id: explicitPlan, status: "senza esito nel run", result: fromCls, class: cls.outcome });
+  return plans.sort((a, b) => a.plan_id.localeCompare(b.plan_id));
 }
 
 function sessionErrors(db, code) {
@@ -109,14 +132,27 @@ export async function buildReport(opts) {
       intent, plan: plan ? { plan_id: plan.plan_id, actions: [...new Set((plan.steps ?? []).map((s) => s.action_class).filter(Boolean))], strategy: plan.strategy ?? null } : null,
       approvals, execution, entities, next,
     });
-    else Object.assign(doc, {
-      run: run ?? session.active_plan?.run ?? null, release,
-      results: { pass: cls.completion ? 1 : 0, fail: cls.outcome === "ERROR-BLOCKING" ? 1 : 0, flaky: 0, inconclusive: cls.completion || cls.outcome === "ERROR-BLOCKING" ? 0 : 1,
-        expected_errors_received: errList.filter((e) => e.expected).length, expected_errors_declared: expected?.error ? 1 : 0 },
-      failures: cls.completion ? [] : [{ case: plan?.plan_id ?? title, step: steps.find((s) => s.state === "✗")?.n ?? null, class: cls.outcome, defect: cls.defect }],
-      coverage: null, xray: { status: cls.xray, defect: cls.defect },
-      verdict: { scope: session.scope ?? "—", value: cls.completion ? "GO" : cls.outcome === "ERROR-ENVIRONMENT" ? "GO CON RISERVE" : "NO-GO" },
-    });
+    else {
+      const runId = run ?? session.active_plan?.run ?? null;
+      const failedStep = steps.find((s) => s.state === "✗")?.n ?? null;
+      const expectedErrors = { expected_errors_received: errList.filter((e) => e.expected).length, expected_errors_declared: expected?.error ? 1 : 0 };
+      const plans = runPlanResults(ws, C, runId, { sessionPlan: plan?.plan_id ?? session.active_plan?.plan_id ?? null, explicitPlan: plan?.plan_id ?? null, cls });
+      if (plans) {
+        const n = (r) => plans.filter((p) => p.result === r).length;
+        const results = { pass: n("pass"), fail: n("fail"), flaky: 0, inconclusive: n("inconclusive"), ...expectedErrors };
+        const failures = plans.filter((p) => p.result !== "pass").map((p) => (p.class
+          ? { case: p.plan_id, step: failedStep, status: p.status, class: p.class, defect: cls.defect }
+          : { case: p.plan_id, step: null, status: p.status, class: p.status === "illeggibile" ? `esito illeggibile: ${p.error}` : "non classificato: da classificare con /nrt triage", defect: false }));
+        Object.assign(doc, { run: runId, release, results, failures, plan_results: plans, coverage: null, xray: { status: cls.xray, defect: cls.defect },
+          verdict: { scope: session.scope ?? "—", value: results.fail ? "NO-GO" : results.inconclusive ? "GO CON RISERVE" : "GO" } });
+      } else Object.assign(doc, {
+        run: runId, release,
+        results: { pass: cls.completion ? 1 : 0, fail: cls.outcome === "ERROR-BLOCKING" ? 1 : 0, flaky: 0, inconclusive: cls.completion || cls.outcome === "ERROR-BLOCKING" ? 0 : 1, ...expectedErrors },
+        failures: cls.completion ? [] : [{ case: plan?.plan_id ?? title, step: failedStep, class: cls.outcome, defect: cls.defect }],
+        coverage: null, xray: { status: cls.xray, defect: cls.defect },
+        verdict: { scope: session.scope ?? "—", value: cls.completion ? "GO" : cls.outcome === "ERROR-ENVIRONMENT" ? "GO CON RISERVE" : "NO-GO" },
+      });
+    }
     const code = db.transaction(() => {
       const row = db.prepare("select max(cast(substr(code, length(?)+1) as integer)) as m from reports where code like ? || '%'").get(prefix, prefix);
       const c = `${prefix}${String((row?.m ?? 0) + 1).padStart(4, "0")}`;
@@ -167,6 +203,10 @@ const HELP = `uso: node scripts/report/build-report.mjs --kind action|test --tit
        [--payload-file <file>] [--intent-file <file>] [--assumption-file <file>] [--next-file <file>]
 
 Compila il report (RPT) dalla sessione, dal workflow e dal run; esito da scripts/report/outcome.mjs (§29.9).
+Report di test: se il run (--run, o il run del piano attivo) ha esiti dei piani (runs/<RUN>/results/<plan_id>.yaml di
+step-check), results, failures e verdetto vengono da lì, un piano per riga (plan_results): green ⇒ pass, stopped ⇒ fail
+(da classificare con /nrt triage), yellow o esito illeggibile ⇒ inconcludente; il piano della sessione segue l'esito
+classificato. Verdetto: NO-GO con un fail, GO CON RISERVE con un inconcludente, altrimenti GO.
 Dati da file (WP10a giro 1: i guard negano JSON e testo libero in linea negli script del plugin), file del workspace:
   --payload-file <file>   JSON o YAML con uno o più di: title, intent, assumption, next (testo o elenco), expected,
                           observed, errors, lesson, release, run

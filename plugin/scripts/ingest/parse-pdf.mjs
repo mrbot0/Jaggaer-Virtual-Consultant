@@ -5,7 +5,9 @@
 //       ASCIIHex, LZW; albero delle pagine dal catalogo (risorse ereditate), con ripiego sugli oggetti /Page;
 //     - operatori di testo Tj, TJ, ', " dentro BT…ET, posizionamento Td/TD/Tm/T* per righe e spazi,
 //       XObject di tipo Form ricorsivi; decodifica con /ToUnicode (bfchar/bfrange) o con la codifica
-//       semplice (WinAnsi/Standard + /Differences);
+//       semplice (WinAnsi/Standard + /Differences); i font simbolici Symbol e Wingdings con la tabella documentata di
+//       lib/symbol-fonts.mjs (pa-2: frecce «→ ⇒», non «®» né un punto elenco), sia senza /ToUnicode sia con la
+//       /ToUnicode verso l'area d'uso privato (U+F0xx);
 //     - una sezione per pagina (path "p<n>", page = n); titolo = la riga di corpo più grande della pagina;
 //       paragrafi dalle righe, separati dagli stacchi verticali;
 //     - pagine con immagini e senza testo → avviso; `scanned: true` quando nessuna pagina ha testo e
@@ -18,6 +20,7 @@ import { inflateSync, inflateRawSync, constants as Z } from "node:zlib";
 import { existsSync, readFileSync } from "node:fs";
 import { newDoc, newSection, finishDoc, oneLine, ParseError, sha256 } from "./lib/parsed.mjs";
 import { runParserCli } from "./lib/cli.mjs";
+import { symbolFamily, symbolChar, mapPrivateUse, BULLET } from "./lib/symbol-fonts.mjs";
 
 // ---------------------------------------------------------------- valori PDF
 const WS = new Set([0x00, 0x09, 0x0a, 0x0c, 0x0d, 0x20]);
@@ -317,8 +320,12 @@ const GLYPHS = {
   quotedblright: "”", ellipsis: "…", Euro: "€", degree: "°", copyright: "©", registered: "®", trademark: "™",
   agrave: "à", egrave: "è", eacute: "é", igrave: "ì", ograve: "ò", ugrave: "ù", Agrave: "À", Egrave: "È",
   Eacute: "É", ccedilla: "ç", udieresis: "ü", odieresis: "ö", adieresis: "ä", fi: "fi", fl: "fl", nbspace: " ",
+  // pa-2: nomi dei glifi di Symbol nelle /Differences (prima: "" e la freccia spariva)
+  arrowright: "→", arrowleft: "←", arrowup: "↑", arrowdown: "↓", arrowboth: "↔", arrowdblright: "⇒", arrowdblleft: "⇐",
+  arrowdblboth: "⇔", arrowdblup: "⇑", arrowdbldown: "⇓", lozenge: "◊", lessequal: "≤", greaterequal: "≥", notequal: "≠",
+  multiply: "×", divide: "÷", plusminus: "±", infinity: "∞", approxequal: "≈", checkmark: "✓", carriagereturn: "↵",
 };
-const PUA = new RegExp("[\uE000-\uF8FF]", "g");
+const HAS_PUA = new RegExp("[\uE000-\uF8FF]");
 const WIN = { 0x80: "€", 0x82: "‚", 0x84: "„", 0x85: "…", 0x91: "‘", 0x92: "’", 0x93: "“", 0x94: "”", 0x95: "•", 0x96: "–", 0x97: "—", 0x99: "™", 0xa0: " " };
 
 function parseCMap(txt) {
@@ -367,6 +374,8 @@ function makeFont(pdf, fontRef) {
       else if (d instanceof Name) { const g = d.v; diffs.set(code++, GLYPHS[g] ?? (g.length === 1 ? g : /^uni([0-9A-F]{4})$/.exec(g) ? String.fromCharCode(parseInt(g.slice(3), 16)) : "")); }
     }
   }
+  // pa-2 (punto 2): Symbol e Wingdings hanno simboli, non lettere — tabella dal nome del font (lib/symbol-fonts.mjs)
+  const family = symbolFamily(pdf.get(f.BaseFont)?.v);
   const font = { bad: false, decode: null };
   font.decode = (raw) => {
     let out = "";
@@ -376,10 +385,13 @@ function makeFont(pdf, fontRef) {
       if (cmap?.map.has(code)) { out += cmap.map.get(code); continue; }
       if (type0) { font.bad = true; continue; }
       if (diffs.has(code)) { out += diffs.get(code); continue; }
+      // font simbolico semplice senza ToUnicode: il codice è quello del font (0xAE di Symbol = «→», mai «®» Latin-1);
+      // fuori tabella: Symbol sotto 0x80 resta com'era (cifre, punteggiatura), il resto è un simbolo ignoto → punto elenco
+      if (family && code >= 32) { const s = symbolChar(family, code); out += s ?? (family === "symbol" && code < 0x80 ? String.fromCharCode(code) : BULLET); continue; }
       out += WIN[code] ?? (code >= 32 ? String.fromCharCode(code) : code === 9 ? " " : "");
     }
-    // simboli nell area d uso privato (Symbol/Wingdings: elenchi puntati) → punto elenco
-    return out.replace(PUA, "• ");
+    // simboli nell'area d'uso privato (ToUnicode verso U+F0xx, glifi uniF0xx): dalla tabella del font; ignoti → punto elenco
+    return HAS_PUA.test(out) ? mapPrivateUse(out, family) : out;
   };
   return font;
 }

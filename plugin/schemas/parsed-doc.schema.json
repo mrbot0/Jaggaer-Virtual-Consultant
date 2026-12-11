@@ -410,6 +410,13 @@
         "parent": {
           "type": "string",
           "description": "allegato di un .msg (perf-4): percorso relativo del messaggio che lo contiene"
+        },
+        "toc": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "DOCX (pa-2): voci dell'indice riconosciuto (sommario, indice delle figure; le prime 500), escluse da paragraphs e quindi dalle unità di contenuto"
         }
       }
     }

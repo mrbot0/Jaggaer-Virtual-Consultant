@@ -90,6 +90,7 @@ test("DB mai reindicizzato: `kb clusters` carica il catalogo del plugin e admit 
   rmSync(dbFile); rmSync(`${dbFile}-wal`, { force: true }); rmSync(`${dbFile}-shm`, { force: true });
   const db = openDb(dbFile);
   try {
+    upsertUnits(db, [UNIT]);   // pa-2 punto 5: admit esegue il back-check, l'unità citata dalla bozza deve esistere
     mkdirSync(join(root, "_inbox", "XSC", "digested"), { recursive: true });
     writeFileSync(join(root, "_inbox", "XSC", "digested", "C.ACME.XSC.FLD.0001.yaml"), YAML.stringify(fldDraft()));
     assert.equal(admit(db, "CL-FLD-MAND-001", "C.ACME.XSC.FLD.0001", { root }).verdict, "ammesso");
@@ -106,6 +107,7 @@ test("admit di una bozza in _inbox/<S>/digested: ammessa ⇒ in kb/ con F12 clus
   writeFileSync(join(dig, "C.ACME.XSC.FLD.0002.yaml"), YAML.stringify(fldDraft({ id: "C.ACME.XSC.FLD.0002", mandatory: { kind: "never" } })));
   const db = openDb(join(root, "knowledge.db"));
   try {
+    upsertUnits(db, [UNIT]);   // pa-2 punto 5: admit esegue il back-check, l'unità citata dalla bozza deve esistere
     const r = admit(db, "CL-FLD-MAND-001", "C.ACME.XSC.FLD.0001", { root });
     assert.equal(r.status, "clusterizzato");
     assert.equal(r.materialized, "kb/scopes/XSC/fields/C.ACME.XSC.FLD.0001.yaml");
