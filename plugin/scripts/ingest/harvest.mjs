@@ -7,9 +7,10 @@
 //   parseFile(path, { id, relPath, buffer?, mtime?, parserOpts?, meta? }) → { doc } | { residue }
 //   expandMsg({ file, rel, buf, embedded?, depth, mtime, idOf, limits, skip?, onChild }) → { error? }: allegati di un .msg
 //   harvest(input, { root, scope = "XSC", customer?, write = true, onFile?, onParsed?, maxFileBytes?, attachLimits?, redaction? }) → { manifest[], docs[], stats }
-//   harvestAsync(input, { ...come harvest, jobs, docTimeoutMs?, workerHeapMb? }) → Promise dello stesso risultato (perf-4,
-//     punto 7: lettura dei file in un pool di worker_threads, accettazione in ordine nel thread principale ⇒ stesse uscite;
-//     worker caduto, oltre il tempo o senza memoria ⇒ quel file è residuo deferred con worker_error, gli altri proseguono)
+//   harvestAsync(input, { ...come harvest, jobs, docTimeoutMs?, workerHeapMb?, oomRetry? }) → Promise dello stesso risultato
+//     (perf-4, punto 7: lettura dei file in un pool di worker_threads, accettazione in ordine nel thread principale ⇒ stesse
+//     uscite; worker caduto o oltre il tempo ⇒ quel file è residuo deferred con worker_error, gli altri proseguono; pa-1,
+//     punto 3: worker senza memoria ⇒ il file si rilegge una volta in serie nel thread principale, worker_retry: "oom")
 //   parseEntry({ file, rel, id, buf, limits?, redactor? }) → esito serializzato di un file (il compito del worker)
 //     onParsed(doc, entry, docR?): ogni documento passa subito al chiamante e docs[] resta vuoto (ingest in flusso);
 //     file illeggibili, oltre maxFileBytes (256 MB) e sottocartelle illeggibili → residuo con motivo (read_error)
@@ -23,6 +24,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, relative, extname, basename } from "node:path";
 import { createHash } from "node:crypto";
+import { getHeapStatistics } from "node:v8";
 import { isMain } from "../lib/is-main.mjs";
 import { parseArgs, fail } from "../lib/args.mjs";
 import { SCOPES } from "../kb/codes.mjs";
@@ -381,13 +383,24 @@ export function parseEntry({ file, rel, id, buf, limits = ATTACH_LIMITS, redacto
 export const DOC_TIMEOUT_MS = 10 * 60 * 1000;
 export const WORKER_HEAP_MB = 2048;
 
+// pa-1 (punto 3): un file che esaurisce l'heap del worker (oltre workerHeapMb) si rilegge una volta nel thread principale,
+// come nella lettura in serie, se lì c'è più heap libero di quello che il worker aveva; altrimenti la rilettura
+// rischierebbe di far cadere l'intero processo (heap esaurito nel thread principale: errore fatale, non intercettabile)
+// e il file resta residuo con il motivo. stats: v8.getHeapStatistics() (passabile per i test)
+export function oomRetryAllowed(heapMb, stats = getHeapStatistics()) {
+  const free = stats.heap_size_limit - stats.used_heap_size;
+  return { ok: free > heapMb * 1048576, freeMb: Math.round(free / 1048576) };
+}
+
 // harvestAsync: come harvest, con la lettura dei file in un pool di `jobs` worker. Il thread principale percorre la
 // cartella, legge e calcola l'impronta (un file con l'impronta di un file precedente non sidecar è un duplicato certo: non
 // va ai worker), poi accetta gli esiti NELL'ORDINE della cartella con lo stesso codice della lettura in serie: manifesto,
-// parsed/, onFile, onParsed e quindi i codici DOC restano identici. Un worker che cade, esaurisce la memoria
-// (workerHeapMb) o va oltre docTimeoutMs su un file: quel file è residuo deferred con worker_error, il worker è
-// sostituito e gli altri proseguono. _fault: solo per i test (guasti simulati nel worker).
-export async function harvestAsync(input, { jobs = 2, docTimeoutMs = DOC_TIMEOUT_MS, workerHeapMb = WORKER_HEAP_MB, _fault = null, _probe = null, ...opts } = {}) {
+// parsed/, onFile, onParsed e quindi i codici DOC restano identici. Un worker che cade o va oltre docTimeoutMs su un
+// file: quel file è residuo deferred con worker_error, il worker è sostituito e gli altri proseguono. Un worker che
+// esaurisce la memoria (workerHeapMb) su un file: il file si rilegge una volta qui, in serie (oomRetryAllowed; voce del
+// manifesto con worker_retry: "oom"), oppure, se il processo principale non ha più heap libero, è residuo come sopra.
+// oomRetry = false: niente rilettura. _fault, _heapStats: solo per i test (guasti simulati nel worker, heap del processo).
+export async function harvestAsync(input, { jobs = 2, docTimeoutMs = DOC_TIMEOUT_MS, workerHeapMb = WORKER_HEAP_MB, oomRetry = true, _fault = null, _probe = null, _heapStats = null, ...opts } = {}) {
   const h = harvestState(input, opts);
   const pool = createPool({ url: new URL("./harvest-worker.mjs", import.meta.url), size: jobs, heapMb: workerHeapMb, timeoutMs: docTimeoutMs,
     workerData: { redaction: h.cfg, secrets: h.cfg ? secretEnv(process.env) : {}, limits: h.limits, fault: _fault } });
@@ -434,8 +447,16 @@ export async function harvestAsync(input, { jobs = 2, docTimeoutMs = DOC_TIMEOUT
       else if (!out || out.res?.fallback) h.acceptSync(item.p);
       else if (out.err) {
         const e = out.err;
-        item.p.entry.worker_error = true;
-        h.settle(item.p.entry, null, item.p.t0, { class: "deferred", reason: `lettura interrotta: ${e instanceof WorkerFailure ? e.message : `${e?.name ?? "Error"}: ${e?.message ?? e}`}; il file è stato saltato e gli altri proseguono: rilanciare l'ingestione su questo file${e?.kind === "timeout" ? " con un --doc-timeout maggiore" : e?.kind === "oom" ? " con meno --jobs" : ""}` });
+        const retry = e?.kind === "oom" && oomRetry ? oomRetryAllowed(workerHeapMb, _heapStats ?? undefined) : null;
+        if (retry?.ok) {
+          // memoria esaurita nel worker: una rilettura in serie qui, con l'esito della lettura in serie (documento o residuo)
+          item.p.entry.worker_retry = "oom";
+          h.acceptSync(item.p);
+        } else {
+          item.p.entry.worker_error = true;
+          const notRetried = retry ? ` (non riletto in serie: ${retry.freeMb} MB di heap liberi nel processo principale, non più dei ${workerHeapMb} MB del worker)` : "";
+          h.settle(item.p.entry, null, item.p.t0, { class: "deferred", reason: `lettura interrotta: ${e instanceof WorkerFailure ? e.message : `${e?.name ?? "Error"}: ${e?.message ?? e}`}${notRetried}; il file è stato saltato e gli altri proseguono: rilanciare l'ingestione su questo file${e?.kind === "timeout" ? " con un --doc-timeout maggiore" : e?.kind === "oom" ? " con --jobs 1 (o con più memoria per il processo: --max-old-space-size)" : ""}` });
+        }
       } else acceptResult(h, item.p, out.res);
       fill();
     }

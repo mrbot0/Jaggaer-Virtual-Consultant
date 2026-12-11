@@ -36,8 +36,17 @@ export function colIndex(letters) {
   for (const ch of letters.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
   return n - 1;
 }
+// pa-1 (punto 5, profilo): il caso comune (lettere ASCII poi cifre, senza $ né spazi) letto carattere per carattere, con
+// gli stessi conti di colIndex; tutto il resto con la RegExp di sempre. Stesso risultato.
 export function cellRef(ref) {
-  const m = /^\$?([A-Z]+)\$?(\d+)$/i.exec(String(ref).trim());
+  const s = typeof ref === "string" ? ref : String(ref);
+  const n = s.length;
+  let i = 0, c = 0;
+  for (; i < n; i++) { const k = s.charCodeAt(i) | 32; if (k < 97 || k > 122) break; c = c * 26 + (k - 96); }
+  let j = i;
+  while (j < n) { const d = s.charCodeAt(j); if (d < 48 || d > 57) break; j++; }
+  if (i > 0 && j > i && j === n) return { c: c - 1, r: Number(s.slice(i)) - 1 };
+  const m = /^\$?([A-Z]+)\$?(\d+)$/i.exec(s.trim());
   return m ? { c: colIndex(m[1]), r: Number(m[2]) - 1 } : null;
 }
 export function rangeRef(ref) {
@@ -69,6 +78,19 @@ function attrsOf(s) {
   let m;
   while ((m = ATTR_RE.exec(s))) { const k = m[1].replace(/^[\w.-]+:/, ""); if (o[k] === undefined) o[k] = decodeEntities(m[2] ?? m[3]); }
   return o;
+}
+// pa-1 (punto 5, profilo): di righe e celle servono solo r e t — gli stessi valori di attrsOf (prima occorrenza, prefisso
+// di namespace tolto, entità decodificate) senza decodificare né spogliare gli altri attributi (s, spans, ht…)
+function rtOf(s) {
+  let r, t;
+  ATTR_RE.lastIndex = 0;
+  let m;
+  while ((m = ATTR_RE.exec(s))) {
+    let k = m[1];
+    if (k.includes(":")) k = k.replace(/^[\w.-]+:/, "");
+    if (k === "r") { if (r === undefined) r = decodeEntities(m[2] ?? m[3]); } else if (k === "t" && t === undefined) t = decodeEntities(m[2] ?? m[3]);
+  }
+  return { r, t };
 }
 
 // Testo UTF-8 di una voce, a pezzi: i caratteri multibyte spezzati fra due pezzi li ricompone StringDecoder; BOM tolto.
@@ -165,7 +187,18 @@ function cellValue(a, inner, strings) {
   return null;
 }
 
-function readSheet(zip, path, strings, limits = LIMITS) {
+// pa-1 (punto 5, profilo): oneLine (cinque passate con RegExp) lascia invariata una stringa senza caratteri di controllo
+// né spazi bianchi da normalizzare (diversi dallo spazio, doppi, in testa o in coda: l'insieme di \s e di trim): la si
+// restituisce subito. Per le stringhe condivise, che si ripetono in molte celle per costruzione, il valore si calcola
+// una volta sola per cartella. Stesso valore di oneLine (funzione pura), stessa uscita.
+const NEEDS_LINE_RE = /[\u0000-\u001F\u007F\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]|^ | $| {2}/;
+const oneLineFast = (s) => (NEEDS_LINE_RE.test(s) ? oneLine(s) : s);
+function sharedOneLine() {
+  const memo = new Map();
+  return (s) => { let o = memo.get(s); if (o === undefined) { o = oneLineFast(s); memo.set(s, o); } return o; };
+}
+
+function readSheet(zip, path, strings, limits = LIMITS, oneShared = sharedOneLine()) {
   const grid = [];
   let cells = 0;
   // campionamento (perf-4): righe con contenuto contate; oltre maxRows (o oltre maxCells dopo le righe iniziali) le righe
@@ -216,13 +249,14 @@ function readSheet(zip, path, strings, limits = LIMITS) {
       CELL_RE.lastIndex = 0;
       let cm;
       while ((cm = CELL_RE.exec(content))) {
-        const a = attrsOf(cm[1]);
+        const a = rtOf(cm[1]);
         const c = (a.r ? cellRef(a.r)?.c : null) ?? nextC;
         nextC = c + 1;
         const val = cellValue(a, cm[2] ?? "", strings);
         if (val === null || val === "" || c >= limits.maxColumns) continue;
-        // copia del testo: una sottostringa del pezzo letto lo terrebbe vivo (1 MB per riga campionata in tutto il foglio)
-        row[c] = typeof val === "string" ? unslice(oneLine(val)) : val;
+        // copia del testo: una sottostringa del pezzo letto lo terrebbe vivo (1 MB per riga campionata in tutto il foglio);
+        // le stringhe condivise non vengono dal pezzo
+        row[c] = typeof val === "string" ? (a.t === "s" ? oneShared(val) : unslice(oneLineFast(val))) : val;
         n++;
       }
       if (!n) return;
@@ -232,7 +266,7 @@ function readSheet(zip, path, strings, limits = LIMITS) {
       enforce();
       return;
     }
-    const r = Number(attrsOf(rowAttrs).r ?? grid.length + 1) - 1;
+    const r = Number(rtOf(rowAttrs).r ?? grid.length + 1) - 1;
     if (!content) return;
     // contano le righe con almeno un valore: le righe di sole celle formattate (<c r="A5" s="3"/>, a volte un milione
     // in fondo al foglio) non fanno scattare il campione né entrano nelle righe dichiarate
@@ -241,14 +275,14 @@ function readSheet(zip, path, strings, limits = LIMITS) {
     CELL_RE.lastIndex = 0;
     let cm;
     while ((cm = CELL_RE.exec(content))) {
-      const a = attrsOf(cm[1]);
+      const a = rtOf(cm[1]);
       const pos = (a.r ? cellRef(a.r) : null) ?? { r, c: nextC };
       nextC = pos.c + 1;
       const val = cellValue(a, cm[2] ?? "", strings);
       if (val === null || val === "") continue;
       if (pos.c >= limits.maxColumns) continue;
       if (++cells > limits.maxCells) { if (contentRows <= headRows) throw cellsError(cells, limits.maxCells); over = true; }
-      (grid[pos.r] ??= [])[pos.c] = typeof val === "string" ? oneLine(val) : val;
+      (grid[pos.r] ??= [])[pos.c] = typeof val === "string" ? (a.t === "s" ? oneShared(val) : oneLineFast(val)) : val;
     }
     if (over || contentRows > maxRows) startSampling();
   };
@@ -275,8 +309,11 @@ function readSheet(zip, path, strings, limits = LIMITS) {
     // revisione perf-4: la chiusura di sheetData si cerca solo nel testo nuovo (più 1 KB per un tag spezzato fra due pezzi),
     // non in tutto buf a ogni pezzo; la riga incompleta che resta in buf ha un tetto (maxPendingBytes): una riga senza
     // chiusura o enorme cresceva fino all'intera voce, riscandita da capo a ogni pezzo (tempo quadratico)
-    SHEETDATA_END_RE.lastIndex = Math.max(0, buf.length - s.length - 1024);
-    const em = SHEETDATA_END_RE.exec(buf);
+    // pa-1 (punto 5, profilo): la RegExp tenta a ogni «</» del testo; ogni sua corrispondenza contiene «sheetData>», che si
+    // cerca prima con indexOf dallo stesso punto: se manca, la RegExp non può corrispondere (stesso risultato, null)
+    const endFrom = Math.max(0, buf.length - s.length - 1024);
+    SHEETDATA_END_RE.lastIndex = endFrom;
+    const em = buf.indexOf("sheetData>", endFrom) < 0 ? null : SHEETDATA_END_RE.exec(buf);
     if (em) { scanRows(buf.slice(0, em.index)); keepPost(buf.slice(em.index + em[0].length)); buf = ""; state = 2; } else {
       buf = scanRows(buf);
       if (buf.length > limits.maxPendingBytes) throw new ParseError(`riga del foglio oltre ${sizeLabel(limits.maxPendingBytes)} senza chiusura (riga enorme o XML troncato): foglio non letto`, { residue: "unsupported" });
@@ -350,7 +387,8 @@ function parseXlsxInner(buffer, { id, title, source = null, limits: lim = {} } =
   doc.meta.sha256 = sha256(buffer);
   doc.meta.size = buffer.length;
   doc.meta.dated = officeMeta(zip).dated;
-  for (const s of sheets) if (zip.has(s.path)) s.data = readSheet(zip, s.path, strings, limits);
+  const oneShared = sharedOneLine();
+  for (const s of sheets) if (zip.has(s.path)) s.data = readSheet(zip, s.path, strings, limits, oneShared);
   sheets.forEach((s, i) => {
     const sec = newSection({ path: `sheet-${i + 1}`, title: s.name, level: 1 });
     if (s.state !== "visible") sec.hidden = true;
@@ -382,9 +420,11 @@ function parseXlsxInner(buffer, { id, title, source = null, limits: lim = {} } =
       bodyStart = first + 2;
       headerRows = 2;
     }
+    // pa-1 (punto 5, profilo): un ciclo per riga invece di Array.from con cell() per cella; stesso valore (vuoto ⇒ null)
     const body = [];
     for (let r = bodyStart; r <= last; r++) {
-      const row = Array.from({ length: width }, (_, c) => { const v = cell(r, c); return v === "" ? null : v; });
+      const src = rows[r], row = new Array(width);
+      for (let c = 0; c < width; c++) { const v = src[c]; row[c] = isBlank(v) ? null : v; }
       body.push(row);
     }
     const table = { headers: headers.map((h) => oneLine(h)), rows: body };
@@ -414,4 +454,6 @@ function parseXlsxInner(buffer, { id, title, source = null, limits: lim = {} } =
 }
 
 export const parse = parseXlsx;
+// solo per i test (equivalenza delle scorciatoie del punto 5 pa-1 con le funzioni di sempre)
+export const _internals = Object.freeze({ attrsOf, rtOf, oneLineFast });
 runParserCli(import.meta.url, { name: "parse-xlsx", ext: ".xlsx", parse: parseXlsx, errors: [ZipError] });

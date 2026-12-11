@@ -8,12 +8,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, mkdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { tmpdir } from "node:os";
+import { tmpdir, availableParallelism, totalmem } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { makeCfb, u16 } from "../helpers/cfb-write.mjs";
 import { makeZip } from "../helpers/zip-write.mjs";
-import { ingestFolder, ingestFolderAsync } from "../../scripts/ingest/ingest.mjs";
-import { harvest, harvestAsync } from "../../scripts/ingest/harvest.mjs";
+import { ingestFolder, ingestFolderAsync, defaultJobs, JOBS_CAP } from "../../scripts/ingest/ingest.mjs";
+import { harvest, harvestAsync, oomRetryAllowed } from "../../scripts/ingest/harvest.mjs";
 
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
 // un valore che solo la variabile d'ambiente rende segreto (nessun motivo riconoscibile da un'espressione regolare)
@@ -149,30 +149,84 @@ test("--jobs N: stesse uscite di --jobs 1 byte per byte (file del workspace, tab
   assert.ok(a.docs.some((d) => d.source === "sub/tabelle.msg/sedi.xlsx"));
 });
 
-test("worker che cade, esaurisce la memoria o va oltre il tempo su un file: quel file è residuo tracciato (worker_error), gli altri proseguono con un worker nuovo", async () => {
+test("worker che cade o va oltre il tempo su un file: quel file è residuo tracciato (worker_error); memoria esaurita: riletto in serie; gli altri proseguono con un worker nuovo", async () => {
   const src = corpus();
   writeFileSync(join(src, "cade.txt"), "testo qualunque 1");
   writeFileSync(join(src, "lento.txt"), "testo qualunque 2");
-  writeFileSync(join(src, "pesante.txt"), "testo qualunque 3");
+  writeFileSync(join(src, "pesante.txt"), "Nota pesante\n\nIl contratto quadro va approvato dal responsabile acquisti.\n");
   const ws = tmp("p4-par-ko-");
   const files = [];
   // heap dei worker ridotto (il guasto «pesante» lo esaurisce presto) ma con margine per i file veri della cartella
   const r = await ingestFolderAsync(src, { root: ws, customer: "ACME", scope: "XSC", today: "2026-12-10", jobs: 2, docTimeoutMs: 1500, workerHeapMb: 160,
     onFile: (f) => files.push(f), _fault: { crash: "^cade\\.txt$", hang: "^lento\\.txt$", oom: "^pesante\\.txt$" } });
   const by = new Map(files.map((f) => [f.path, f]));
-  for (const [name, re] of [["cade.txt", /worker/], ["lento.txt", /oltre 2 s|oltre 1,5 s|tempo/], ["pesante.txt", /memoria/]]) {
+  for (const [name, re] of [["cade.txt", /worker/], ["lento.txt", /oltre 2 s|oltre 1,5 s|tempo/]]) {
     const f = by.get(name);
     assert.equal(f?.status, "residue", `${name}: ${JSON.stringify(f)}`);
     assert.equal(f.worker_error, true);
     assert.match(f.residue.reason, re, f.residue.reason);
   }
-  // gli altri file sono stati letti e ingeriti come senza guasti
+  // pa-1, punto 3: memoria esaurita nel worker ⇒ riletto una volta nel thread principale, letto come in serie
+  const heavy = by.get("pesante.txt");
+  assert.equal(heavy?.status, "parsed", JSON.stringify(heavy));
+  assert.equal(heavy.worker_retry, "oom");
+  assert.equal(heavy.worker_error, undefined);
+  // gli altri file sono stati letti e ingeriti come senza guasti (più il file riletto)
   const clean = ingestFolder(corpus(), { root: tmp("p4-par-ok-"), customer: "ACME", scope: "XSC", today: "2026-12-10" });
-  assert.equal(r.documents.profiled, clean.documents.profiled, JSON.stringify(files.map((f) => [f.path, f.status, f.residue?.reason])));
+  assert.equal(r.documents.profiled, clean.documents.profiled + 1, JSON.stringify(files.map((f) => [f.path, f.status, f.residue?.reason])));
   assert.equal(r.documents.errors, 0);
   assert.equal(r.files.total, clean.files.total + 3);
   const man = JSON.parse(readFileSync(join(ws, "customers", "ACME", "_inbox", "XSC", "parsed", "_manifest.json"), "utf8"));
-  assert.equal(man.files.filter((m) => m.worker_error).length, 3);
+  assert.equal(man.files.filter((m) => m.worker_error).length, 2);
+  assert.deepEqual(man.files.filter((m) => m.worker_retry).map((m) => m.path), ["pesante.txt"]);
+});
+
+test("memoria esaurita nel worker (parser forzato oltre un heap piccolo): il file riletto nel thread principale ha lo stesso esito della lettura in serie; senza heap libero nel processo principale resta residuo con il motivo", async () => {
+  const src = corpus();
+  writeFileSync(join(src, "pesante.txt"), "Nota pesante\n\nIl contratto quadro va approvato dal responsabile acquisti.\n");
+  const opts = { customer: "ACME", scope: "XSC" };
+  const ws1 = tmp("p4-par-oom-ws1-"), ws2 = tmp("p4-par-oom-ws2-");
+  const a = harvest(src, { ...opts, root: ws1 });
+  const b = await harvestAsync(src, { ...opts, root: ws2, jobs: 2, workerHeapMb: 160, _fault: { oom: "^pesante\\.txt$" } });
+  const retried = b.manifest.find((m) => m.path === "pesante.txt");
+  assert.equal(retried.worker_retry, "oom");
+  // lo stesso manifesto della lettura in serie (salvo il marcatore della rilettura) e gli stessi file nel workspace
+  assert.deepEqual(strip(b.manifest.map(({ worker_retry, ...m }) => m)), strip(a.manifest));
+  assert.deepEqual(snapshot(ws2).files["customers/ACME/_inbox/XSC/parsed/" + retried.doc_id + ".json"], snapshot(ws1).files["customers/ACME/_inbox/XSC/parsed/" + retried.doc_id + ".json"]);
+  // processo principale senza più heap libero di quello del worker: nessuna rilettura (cadrebbe tutto il processo)
+  const files = [];
+  const c = await harvestAsync(src, { ...opts, root: tmp("p4-par-oom-ws3-"), jobs: 2, workerHeapMb: 160, onFile: (f) => files.push(f),
+    _fault: { oom: "^pesante\\.txt$" }, _heapStats: { heap_size_limit: 200 * 1048576, used_heap_size: 150 * 1048576 } });
+  const f = files.find((x) => x.path === "pesante.txt");
+  assert.equal(f.status, "residue");
+  assert.equal(f.worker_error, true);
+  assert.match(f.residue.reason, /memoria esaurita/);
+  assert.match(f.residue.reason, /non riletto in serie: 50 MB di heap liberi/);
+  assert.equal(c.stats.parsed, a.stats.parsed - 1);
+  // oomRetry: false ⇒ residuo come prima
+  const d = await harvestAsync(src, { ...opts, root: tmp("p4-par-oom-ws4-"), jobs: 2, workerHeapMb: 160, oomRetry: false, _fault: { oom: "^pesante\\.txt$" } });
+  assert.equal(d.manifest.find((m) => m.path === "pesante.txt").status, "residue");
+});
+
+test("oomRetryAllowed: rilettura solo se l'heap libero del processo principale supera quello del worker", () => {
+  const mb = 1048576;
+  assert.deepEqual(oomRetryAllowed(2048, { heap_size_limit: 4288 * mb, used_heap_size: 500 * mb }), { ok: true, freeMb: 3788 });
+  assert.deepEqual(oomRetryAllowed(2048, { heap_size_limit: 2048 * mb, used_heap_size: 100 * mb }), { ok: false, freeMb: 1948 });
+  assert.equal(typeof oomRetryAllowed(64).ok, "boolean");
+});
+
+// pa-1, punto 2: oltre 3 worker la lettura non accelera (il lavoro in ordine nel processo principale fa da collo di
+// bottiglia), la memoria sì (fino a 2 GB di heap per worker): tetto JOBS_CAP = 4 al default
+test("default di --jobs: core − 1, al più memoria totale / 2 GB − 1, al più 4; almeno 1", () => {
+  const GB = 1024 ** 3;
+  assert.equal(JOBS_CAP, 4);
+  assert.equal(defaultJobs({ cores: 14, mem: 15.5 * GB }), 4, "14 core e 15,5 GB: prima 6");
+  assert.equal(defaultJobs({ cores: 64, mem: 512 * GB }), 4);
+  assert.equal(defaultJobs({ cores: 4, mem: 32 * GB }), 3, "core − 1");
+  assert.equal(defaultJobs({ cores: 16, mem: 7 * GB }), 2, "memoria totale / 2 GB − 1");
+  assert.equal(defaultJobs({ cores: 1, mem: 64 * GB }), 1);
+  assert.equal(defaultJobs({ cores: 8, mem: 2 * GB }), 1);
+  assert.equal(defaultJobs(), Math.max(1, Math.min(availableParallelism() - 1, Math.floor(totalmem() / (2 * GB)) - 1, 4)));
 });
 
 test("segreti della redazione presenti in ogni worker: il valore di una variabile da segreto è mascherato nel documento normalizzato e nelle unità anche con --jobs N", async () => {
