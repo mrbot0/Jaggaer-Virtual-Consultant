@@ -45,6 +45,33 @@ export function secretEnv(env = process.env) {
 // è testo, e il valore sta sulla stessa riga («RuleType Basic» a fine cella e la riga dopo non sono una credenziale).
 // Dopo Bearer (schema di autenticazione, raro nella prosa) si maschera sempre, come prima.
 const looksLikeCredential = (v) => { const core = v.replace(/[.\-]+$/, ""); return /[0-9+/=~]/.test(core) || /[^.]\.[^.]/.test(core) || /[a-z][A-Z]/.test(core) || core.length > 40; };
+// Telefoni (regola "telefono" di BASE, storia nel commento lì). Rami: internazionale con «+» (+39, o altri prefissi con
+// 8–15 cifre); nazionali: 0039, cellulare 3xx, fisso 0x. La forma della pratica nnnnnn-aaaa / nnnnnn/aaaa non apre mai un
+// numero nazionale (PRATICA: esattamente 6 cifre, poi «-» o «/» e l'anno).
+const PRATICA = String.raw`(?!\d{6}[-/](?:19|20)\d{2}\b)`;
+const TEL_INTL = String.raw`(?<![\w+])\+(?:39[ .-]?\d{2,4}(?:[ .-]?\d{2,4}){2,3}\b|(?!39)[1-9]\d{0,2}(?:[ -]?(?:\(\d{1,4}\)|\d{1,4})){2,5}(?![\d.,]\d))`;
+const TEL_NATIONAL = String.raw`\b0039[ .-]?\d{2,4}(?:[ .-]?\d{2,4}){2,3}\b|(?<!\d[-./:])\b${PRATICA}3\d{2}(?:\d{6,7}|[ .\/-]\d{6,7}|[ .-]\d{3}[ .-]\d{3,4})\b(?!\s?(?:bytes?|B)\b)|(?<!\d[-./:])\b${PRATICA}0\d{1,3}[ .-]?\d{5,8}\b(?!\s?(?:bytes?|B)\b)`;
+const TEL_RE = new RegExp(`${TEL_INTL}|${TEL_NATIONAL}`, "g");
+const INTL_GROUP = /^\+[1-9]\d{0,2}|[ -]?(?:\(\d{1,4}\)|\d{1,4})/g;   // gli stessi gruppi del ramo internazionale non +39
+const MAX_PHONE_DIGITS = 15;   // E.164
+const digitsIn = (s) => s.replace(/\D/g, "").length;
+function maskPhone(m) {
+  if (!/^\+(?!39)/.test(m)) return "[tel]";
+  const n = digitsIn(m);
+  if (n >= 8 && n <= MAX_PHONE_DIGITS) return "[tel]";
+  // meno di 8 cifre: non è un telefono internazionale; un numero nazionale (almeno 7 cifre dopo il prefisso) non ci sta,
+  // ma i rami nazionali si riapplicano comunque invece di restituire il testo intatto
+  if (n < 8) return m.replace(new RegExp(TEL_NATIONAL, "g"), "[tel]");
+  // più di 15 cifre: il telefono prende i gruppi iniziali fino a 15 cifre, il resto si rilegge con la stessa regola;
+  // cifre attaccate (nessun separatore dopo il prefisso di 15) o meno di 8 cifre nel prefisso ⇒ tutto mascherato
+  let pre = "";
+  let k = 0;
+  for (const g of m.match(INTL_GROUP)) { const d = digitsIn(g); if (k + d > MAX_PHONE_DIGITS) break; pre += g; k += d; }
+  const rest = m.slice(pre.length);
+  if (k < 8 || /^\d/.test(rest)) return "[tel]";
+  return `[tel]${rest.replace(new RegExp(TEL_RE.source, "g"), maskPhone)}`;
+}
+
 // [nome, regex, sostituto]; l'ordine conta (IBAN prima della P.IVA, telefoni dopo i codici).
 const BASE = [
   ["url-credentials", /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]+:[^\s/@]+@/gi, "$1***@"],
@@ -59,10 +86,13 @@ const BASE = [
   // in qualunque punto: «366» «835» «-2023»). Ora: (a) internazionale con «+» — +39 come prima, altri prefissi (prima in
   // chiaro) con 8–15 cifre in tutto, separatori spazio, trattino, parentesi (mai il punto: «+12.345.678» è un importo);
   // 0039 come prima, gli altri «00…» no (i numeri SAP con zeri iniziali); (b) cellulare italiano 3xx: 10 cifre di fila, o
-  // separatore dopo le prime 3 cifre (3+6/7, 3+3+3/4) — mai 6+4; (c) fisso 0x… come prima. Nessun numero seguito da
-  // «-aaaa» o «/aaaa» (anno 19xx/20xx) è un telefono.
-  ["telefono", /(?<![\w+])\+(?:39[ .-]?\d{2,4}(?:[ .-]?\d{2,4}){2,3}\b|(?!39)[1-9]\d{0,2}(?:[ -]?(?:\(\d{1,4}\)|\d{1,4})){2,5}(?![\d.,]\d))|\b0039[ .-]?\d{2,4}(?:[ .-]?\d{2,4}){2,3}\b|(?<!\d[-./:])\b3\d{2}(?:\d{6,7}|[ .\/-]\d{6,7}|[ .-]\d{3}[ .-]\d{3,4})\b(?![-/](?:19|20)\d{2}\b)(?!\s?(?:bytes?|B)\b)|(?<!\d[-./:])\b0\d{1,3}[ .-]?\d{5,8}\b(?![-/](?:19|20)\d{2}\b)(?!\s?(?:bytes?|B)\b)/g,
-    (m) => { if (/^\+(?!39)/.test(m)) { const n = m.replace(/\D/g, "").length; if (n < 8 || n > 15) return m; } return "[tel]"; }],
+  // separatore dopo le prime 3 cifre (3+6/7, 3+3+3/4) — mai 6+4; (c) fisso 0x… come prima.
+  // 11/12/2026 (revisione di sicurezza, pa-2): (1) l'esclusione dell'anno valeva per qualunque numero seguito da «-aaaa» o
+  // «/aaaa»: un cellulare o un fisso vero seguito da /2023 restava in chiaro. Ora vale solo per la forma della pratica
+  // (esattamente 6 cifre, «-» o «/», anno 19xx/20xx); (2) il ramo internazionale con più di 15 cifre restituiva la
+  // corrispondenza intatta: un telefono vero dentro una sequenza lunga restava in chiaro. Ora il telefono prende al più 15
+  // cifre (i gruppi iniziali fino a 15) e il resto si rilegge con la stessa regola (maskPhone).
+  ["telefono", TEL_RE, (m) => maskPhone(m)],
 ];
 const NEED = { "url-credentials": (s) => s.includes("://"), token: (s) => s.includes("Bearer") || s.includes("Basic") || s.includes("Token"), email: (s) => s.includes("@"),
   iban: (s, d) => d, "codice-fiscale": (s) => s.length >= 16, "partita-iva": (s, d) => d, telefono: (s, d) => d, importo: (s, d) => d };
