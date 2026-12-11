@@ -26,7 +26,9 @@ test("environments.yaml e remediation-scope.yaml scrivibili da sessione e sub-ag
 });
 
 test("environments.yaml cambiato dopo use env: i guard ricaricano l'ambiente (host nuovo valido) invece di negare; tipo cambiato ⇒ deny", () => {
-  const ws = envWs({ env: "sandbox", scope: "ADM" });
+  // 11/12/2026 (punti aperti, punto 8, decisione dell'utente): in sandbox VERIFICATA l'host non dichiarato non si nega più; il
+  // diniego che la ricarica deve togliere resta con un ambiente non verificato
+  const ws = envWs({ env: "sandbox", scope: "ADM", verified: false });
   const f = join(ws, "customers/ACME/config/environments.yaml");
   const nav = (url) => browserCall("guard-environment", ws, DT + "navigate_page", { type: "url", url });
   assert.ok(denied(nav("https://nuovo.acme.it/x")), "host non ancora dichiarato");

@@ -4,6 +4,8 @@
 
 Il profilo della sessione lo decide il codice (`hooks/lib/policy.mjs`): produzione se l'ambiente è di tipo prod; piano se c'è un piano attivo; esplorazione se la modalità è esplorazione in sandbox o pre-produzione; altrimenti standard.
 
+Una capacità vale true (sì), false (no) o { ambienti, verificato }: concessa solo con un ambiente dichiarato di uno dei tipi elencati e, se verificato è true, con l'impronta verificata da env-check; ogni altra forma vale no. 11/12/2026, decisione dell'utente: fuori dall'esplorazione gli host non dichiarati non si negano in sandbox e pre-produzione verificate (host_non_dichiarati); in produzione sì, perché un host sbagliato può portare dati reali fuori dal tenant.
+
 | Profilo | Quando |
 |---|---|
 | esplorazione | modalità esplorazione aperta dall'utente, ambiente sandbox o pre-produzione, nessun piano attivo |
@@ -14,6 +16,7 @@ Il profilo della sessione lo decide il codice (`hooks/lib/policy.mjs`): produzio
 | Capacità | esplorazione | piano | standard | produzione |
 |---|---|---|---|---|
 | `navigazione_libera` — navigare verso qualunque host, anche fuori da allowed_hosts dell'ambiente | sì | no | no | no |
+| `host_non_dichiarati` — navigare verso host fuori da allowed_hosts dell'ambiente e agire sulle loro pagine (restano negati schemi diversi da http/https, credenziali nell'URL, IP letterali e host degli altri ambienti del cliente, come la produzione) | sì | sì in sandbox e preprod verificati | sì in sandbox e preprod verificati | no |
 | `ambiente_non_verificato` — agire anche se env-check non ha verificato l'impronta dell'ambiente | sì | no | no | no |
 | `url_ignoto` — agire anche se l'URL della pagina corrente non è noto | sì | no | no | no |
 | `scheda_diversa` — agire in una scheda diversa da quella della navigazione registrata | sì | no | no | no |

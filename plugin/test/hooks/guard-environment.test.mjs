@@ -46,7 +46,9 @@ test("host dichiarato ⇒ consentito in silenzio; varianti innocue (maiuscole, p
 });
 
 test("suite avversa: host mascherati ⇒ deny (userinfo, suffisso, prefisso, IP, schemi, porte, IDN, relativi)", () => {
-  const ws = envWs();
+  // 11/12/2026 (punti aperti, punto 8, decisione dell'utente): in sandbox VERIFICATA gli host non dichiarati non si negano più
+  // (host_non_dichiarati); l'allow-list completa resta con un ambiente non verificato (e in produzione)
+  const ws = envWs({ verified: false });
   const tricks = [
     "https://acme-sbx.jaggaer.com@evil.io/", "https://acme-sbx.jaggaer.com:443@evil.io/", "https://user:pass@acme-sbx.jaggaer.com/",
     "https://acme-sbx.jaggaer.com\t@evil.io/", "https://acme-sbx.jaggaer.com.evil.io/", "https://acme-sbx.jaggaer.com%2eevil.io/",
@@ -137,7 +139,9 @@ test("script nella pagina negati in ogni ambiente, anche in sola lettura e verso
 });
 
 test("browser_batch: basta un'azione negata per negare il lotto", () => {
-  const ws = envWs();
+  // 11/12/2026 (punti aperti, punto 8, decisione dell'utente): in sandbox VERIFICATA gli host non dichiarati non si negano più
+  // (host_non_dichiarati); l'allow-list completa resta con un ambiente non verificato (e in produzione)
+  const ws = envWs({ verified: false });
   const B = "mcp__Claude_Browser__browser_batch";
   assert.ok(silent(call(ws, B, { actions: [{ name: "navigate", input: { url: "https://acme-sbx.jaggaer.com/" } }, { name: "computer", input: { action: "screenshot" } }] })));
   assert.ok(denied(call(ws, B, { actions: [{ name: "navigate", input: { url: "https://acme-sbx.jaggaer.com/" } }, { name: "navigate", input: { url: "https://evil.io/" } }] })));
@@ -173,7 +177,9 @@ test("fail-closed: eccezione interna, session.json corrotto, stdin non JSON ⇒ 
 });
 
 test("ogni deny è in audit (kind guard, actor hook:guard-environment)", () => {
-  const ws = envWs();
+  // 11/12/2026 (punti aperti, punto 8, decisione dell'utente): in sandbox VERIFICATA gli host non dichiarati non si negano più
+  // (host_non_dichiarati); l'allow-list completa resta con un ambiente non verificato (e in produzione)
+  const ws = envWs({ verified: false });
   nav(ws, "https://evil.io/");
   const lines = readFileSync(auditFile(ws, "ACME"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const ev = lines.find((e) => e.actor === "hook:guard-environment");

@@ -134,12 +134,15 @@ test("punto 3: URL ignoto ⇒ il motivo dice la chiamata esatta (navigate della 
   assert.doesNotMatch(reasonOf(r3), /workspace-manager/);
 });
 
+// 11/12/2026 (punti aperti, punto 8, decisione dell'utente): in sandbox e pre-produzione VERIFICATE gli host non dichiarati non
+// si negano più; il diniego (e il suo motivo) restano con un ambiente non verificato e in produzione ⇒ sandbox non verificata.
 test("punto 3: host non dichiarato ⇒ il motivo dice come aggiungerlo (allowed_hosts dell'ambiente in environments.yaml, workspace-manager), non «fuori sessione»", () => {
-  const ws = envWs({ env: "sandbox", scope: "ADM" });
+  const ws = envWs({ env: "sandbox", scope: "ADM", verified: false });
   const r = pre(ws, `${DT}navigate_page`, { type: "url", url: "https://login.example.org/sso" });
   assert.equal(decisionOf(r), "deny");
   assert.match(reasonOf(r), /aggiungi "login\.example\.org" ad allowed_hosts dell'ambiente sandbox in customers\/ACME\/config\/environments\.yaml/);
   assert.match(reasonOf(r), /workspace-manager/);
+  assert.match(reasonOf(r), /oppure verifica l'ambiente con env-check/);
   assert.doesNotMatch(reasonOf(r), /fuori sessione/);
 });
 
@@ -154,7 +157,8 @@ test("punto 3: ambiente non verificato e nessun ambiente ⇒ comandi esatti (env
 });
 
 test("punto 3: contatore di sessione (stesso guard, stessa classe di motivo) — dal terzo diniego uguale: smetti di riprovare e riporta il blocco (sub-agente al manager, sessione principale all'utente)", () => {
-  const ws = envWs({ env: "sandbox", scope: "ADM" });
+  // 11/12/2026 (punto 8): host non dichiarati negati solo con un ambiente non verificato (o in produzione)
+  const ws = envWs({ env: "sandbox", scope: "ADM", verified: false });
   const sub = (id) => ({ agent_id: id, agent_type: "jaggaer-virtual-consultant:scope-expert" });
   const nav = (extra, path) => pre(ws, `${DT}navigate_page`, { type: "url", url: `https://evil.example.org/${path}` }, extra);
   assert.doesNotMatch(reasonOf(nav(sub("a1"), "x")), /negato \d+ volte/);

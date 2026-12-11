@@ -90,10 +90,40 @@ const allowList = (env) => (env.allowed_hosts ?? []).map((h) => {
 // `customer` (facoltativo) per il percorso esatto del file; `remedy: false` per il solo motivo.
 export function hostRemedy(host, env, customer = null) {
   const file = customer ? `customers/${customer}/config/environments.yaml` : "environments.yaml del cliente";
-  if (env.type === "prod") return `In produzione gli host li decide l'utente: se l'host serve (SSO, CDN), chiedigli di aggiungere "${host}" ad allowed_hosts dell'ambiente ${env.id} in ${file} e di ripetere /jaggaer-virtual-consultant:use env ${env.id}`;
-  return `Se l'host serve (SSO, CDN): aggiungi "${host}" ad allowed_hosts dell'ambiente ${env.id} in ${file} (lo fa workspace-manager; i guard ricaricano l'ambiente da soli), poi ripeti la navigazione`;
+  // 11/12/2026 (punti aperti, punto 8, decisione dell'utente): in sandbox e pre-produzione verificate gli host non dichiarati
+  // non si negano più (policy-profiles.json, host_non_dichiarati); il diniego resta in produzione e con un ambiente non verificato
+  if (env.type === "prod") return `In produzione gli host non dichiarati restano negati (un host sbagliato può portare dati reali fuori dal tenant) e li decide l'utente: se l'host serve (SSO, CDN), chiedigli di aggiungere "${host}" ad allowed_hosts dell'ambiente ${env.id} in ${file} e di ripetere /jaggaer-virtual-consultant:use env ${env.id}`;
+  const verify = (env.type === "sandbox" || env.type === "preprod") && env.verified !== true
+    ? `; oppure verifica l'ambiente con env-check: con l'impronta verificata, in sandbox e preprod, gli host non dichiarati non si negano` : "";
+  return `Se l'host serve (SSO, CDN): aggiungi "${host}" ad allowed_hosts dell'ambiente ${env.id} in ${file} (lo fa workspace-manager; i guard ricaricano l'ambiente da soli), poi ripeti la navigazione${verify}`;
 }
-export function urlRefusal(raw, env, { customer = null, remedy = true } = {}) {
+// 11/12/2026 (punti aperti, punto 8): host degli ALTRI ambienti del cliente (allowed_hosts e base_url delle altre voci di
+// environments.yaml) → Map host → { id, type } | null (file illeggibile). Con host_non_dichiarati restano negati: una sessione di
+// sandbox su una pagina del tenant di produzione sfuggirebbe a guard-production (che vale solo con session.env.type = prod),
+// ed è proprio la produzione che la decisione dell'utente protegge.
+export function reservedHosts(ctx, env) {
+  try {
+    const text = readText(join(ctx.ws, "customers", ctx.customer, "config", "environments.yaml"));
+    if (text == null) return null;
+    const out = new Map();
+    for (const e of YAML.parse(text)?.environments ?? []) {
+      if (!e || typeof e !== "object" || e.id === env.id) continue;
+      const hosts = Array.isArray(e.allowed_hosts) ? [...e.allowed_hosts] : [];
+      if (typeof e.base_url === "string") { try { hosts.push(new URL(e.base_url).host); } catch { /* base_url non valido: lo nega validate-env */ } }
+      for (const h of hosts) {
+        if (typeof h !== "string" || !h) continue;
+        const n = normalizeHost(h).replace(/:\d+$/, "");
+        if (n && !out.has(n)) out.set(n, { id: String(e.id), type: typeof e.type === "string" ? e.type : null });
+      }
+    }
+    return out;
+  } catch { return null; }
+}
+
+// `undeclaredOk` (11/12/2026, punti aperti, punto 8: capacità host_non_dichiarati della policy, decisione dell'utente):
+// funzione → reservedHosts; l'host può stare fuori da allowed_hosts, tranne gli host degli altri ambienti del cliente (o se
+// environments.yaml non si legge: come prima). Restano negati gli schemi non http(s), le credenziali nell'URL e gli IP letterali.
+export function urlRefusal(raw, env, { customer = null, remedy = true, undeclaredOk = null } = {}) {
   if (typeof raw !== "string" || !raw.trim()) return "URL mancante o non valido";
   let u;
   try { u = new URL(raw.trim()); } catch { return `URL non valido (serve un URL assoluto http/https): ${String(raw).slice(0, 120)}`; }
@@ -103,6 +133,14 @@ export function urlRefusal(raw, env, { customer = null, remedy = true } = {}) {
   if (!host) return "URL senza host";
   if (host.startsWith("[") || IPV4.test(host)) return `IP letterale non ammesso: ${host}`;
   const ok = allowList(env).some((e) => e.host === host && e.port === (u.port ?? ""));
+  if (!ok && typeof undeclaredOk === "function") {
+    const reserved = undeclaredOk();
+    if (reserved instanceof Map && !reserved.has(host)) return null;
+    if (reserved instanceof Map) {
+      const other = reserved.get(host);
+      return `host di un altro ambiente del cliente: ${host} (dichiarato per l'ambiente ${other.id}, la sessione è sull'ambiente ${env.id})${remedy ? `. Per lavorarci serve /jaggaer-virtual-consultant:use env ${other.id}${other.type === "prod" ? " (la produzione la dichiara l'utente)" : ""}` : ""}`;
+    }
+  }
   if (!ok) {
     const sameHost = allowList(env).some((e) => e.host === host);
     if (sameHost) return `porta non dichiarata: ${host}:${u.port} (ambiente ${env.id})${remedy ? `. ${hostRemedy(`${host}:${u.port}`, env, customer)}` : ""}`;

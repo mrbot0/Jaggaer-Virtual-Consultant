@@ -71,9 +71,12 @@ test("N1: browser-origin (PostToolUse) registra l'URL solo dopo un navigate rius
   assert.equal(url(), "https://acme-sbx.jaggaer.com/home");
   post(ws, `${DT}navigate_page`, { type: "back" }, OK);   // senza marcatore: destinazione ignota
   assert.equal(url(), null);
-  // un navigate verso un host non dichiarato riuscito ⇒ registrato così com'è (il guard poi nega)
+  // un navigate verso un host non dichiarato riuscito ⇒ registrato così com'è (il guard poi nega). 11/12/2026 (punti aperti,
+  // punto 8): in sandbox verificata un host qualunque non si nega più; quello di un altro ambiente del cliente (prod) sì
   post(ws, `${CB}navigate`, { url: "https://evil.io/" }, navResponse(`${CB}navigate`, "https://evil.io/"));
   assert.equal(url(), "https://evil.io/");
+  post(ws, `${CB}navigate`, { url: "https://acme.jaggaer.com/po" }, navResponse(`${CB}navigate`, "https://acme.jaggaer.com/po"));
+  assert.equal(url(), "https://acme.jaggaer.com/po");
   assert.ok(denied(browserCall("guard-environment", ws, `${DT}click`, { uid: "1" })));
   // lotto: navigate + click riuscito ⇒ URL del navigate
   post(ws, `${CB}browser_batch`, { actions: [{ name: "navigate", input: { url: "https://acme-sbx.jaggaer.com/b" } }, { name: "computer", input: { action: "left_click", ref: "r" } }] }, navResponse(`${CB}navigate`, "https://acme-sbx.jaggaer.com/b"));
