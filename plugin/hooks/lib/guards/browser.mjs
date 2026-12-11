@@ -11,6 +11,7 @@ import { classify, isBrowserTool, normalizeHost, OUTPUT_KEYS, DEVTOOLS_WRITES, d
 import { YAML } from "../lazy-yaml.mjs";
 import { CUSTOMER_RE } from "../workspace.mjs";
 import { validSnapshot, entryHosts, entryFingerprint, registrableDomain, isLocalName } from "../reserved-hosts.mjs";
+import { resolveUndeclared } from "../host-resolve.mjs";
 
 // Come `guarded` di common.mjs ma sul predicato isBrowserTool (tool_name
 // ricontrollato qui: la semantica dei matcher non è verificata). Workspace non
@@ -141,6 +142,8 @@ export function undeclaredContext(ctx, env) {
 // i nomi di rete locale e le porte non predefinite (prima di ogni lettura di file), gli host riservati (il motivo nomina
 // l'ambiente o dice che è di un altro cliente) e gli host nello stesso dominio registrabile di un host dell'ambiente (con ogni
 // probabilità un altro tenant dello stesso fornitore); con l'eccezione sospesa vale il diniego dell'host non dichiarato.
+// Ultimo controllo, solo se tutto il resto ammette: l'host si risolve e ogni indirizzo deve essere pubblico (host-resolve.mjs:
+// un nome pubblico che punta a 127.0.0.1, 169.254.169.254 o alla rete aziendale aggirerebbe il blocco dei nomi locali).
 function undeclaredVerdict(host, port, env, context, { customer, remedy }) {
   const fix = (h) => (remedy ? `. ${hostRemedy(h, env, customer)}` : "");
   if (isLocalName(host)) return { reason: `host di rete locale non ammesso: ${host} (localhost, nomi senza punto, .local, .internal, .lan, .corp e home.arpa restano negati anche in sandbox e preprod se non sono in allowed_hosts)${fix(host)}` };
@@ -152,7 +155,10 @@ function undeclaredVerdict(host, port, env, context, { customer, remedy }) {
   const dom = registrableDomain(host);
   const own = new Set([...allowList(env).map((e) => e.host), ...entryHosts({ base_url: env.base_url })].map(registrableDomain));
   if (own.has(dom)) return { reason: `host non dichiarato nello stesso dominio dell'ambiente (${dom}): ${host}; con ogni probabilità è un altro tenant, quindi resta negato anche in sandbox e preprod${fix(host)}` };
-  return c.suspended ? { suspended: c.suspended } : { allow: true };
+  if (c.suspended) return { suspended: c.suspended };
+  const d = resolveUndeclared(host);
+  if (!d.ok) return { reason: `${d.reason}: fuori da allowed_hosts un host deve risolvere solo su indirizzi pubblici (rete locale, IP privati, loopback e link-local restano negati anche in sandbox e preprod)${fix(host)}` };
+  return { allow: true };
 }
 
 // `undeclaredOk` (11/12/2026, punti aperti, punto 8: capacità host_non_dichiarati della policy, decisione dell'utente):

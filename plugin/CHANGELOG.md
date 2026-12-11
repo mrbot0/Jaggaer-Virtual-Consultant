@@ -8,7 +8,38 @@ marketplace installato ha una versione più nuova di quella in uso.
 
 ## 3.5.0 — 2026-12-11
 
-- branch `fix/punti-aperti`: da completare con le modifiche del rilascio.
+Chiusura dei punti aperti del 3.4.0, ramo `fix/punti-aperti`. Le misure sono su questa macchina, con altri processi
+attivi e poca memoria libera: valgono come ordine di grandezza.
+
+- **Ingestione più veloce**: `units_fts` si aggiorna per rowid (riscrivere 4000 unità da circa 53 s a 0,9 s); `--jobs`
+  ha un tetto predefinito di 4 (oltre non si guadagna e ogni worker costa circa 0,4 GB); un worker che esaurisce la memoria
+  fa rileggere il file una volta nel thread principale (`worker_retry: oom`); parser xlsx circa 40% più veloce con uscita
+  identica byte per byte; inflate in JS di riserva se l'handle interno di zlib non è disponibile.
+- **Qualità della digestione**: le voci di sommario dei docx vanno in `meta.toc` e non diventano unità; simboli dei font
+  Symbol/Wingdings nei PDF tradotti (frecce, operatori); redazione dei numeri di telefono più precisa; `kb epistemic` senza storie esce 0;
+  `cluster admit` esegue il controllo all'indietro (bloccato ⇒ exit 3; più item ⇒ `not_admitted` ed exit 2);
+  `build-report` legge i risultati del piano da `runs/<RUN>/results`.
+- **Coda ALM**: `retry-queued --mark-sent <id> --key <K> --by <chi>` registra una voce incerta già presente nell'ALM;
+  `--requeue` senza id esce 1. Defect e contact sheet escono 2 con `partial` se la selezione delle evidenze fallisce.
+- **Atlas**: cache dei campi e dei flussi per scope in `scopeItemsCached`.
+- **Hook e guard**:
+  - percorso corretto per tutti i file di output di Chrome DevTools (`filePath`, `requestFilePath`/`responseFilePath`,
+    `outputDirPath`); un nome che diventerebbe un file di stato viene negato, mai corretto;
+  - Playwright: un `filename` relativo o fuori dalla sessione viene negato, con la chiamata corretta nel motivo;
+  - nomi brevi 8.3 di Windows risolti con il realpath nativo (snapshot su file e controllo degli upload);
+  - pre-dispatch con `onFailure: "block"` (Claude Code 2.1.295 o successivo): errore, timeout o JSON non valido
+    bloccano la chiamata;
+  - file di stato e realpath memorizzati per processo in `loadHookState` (letture di session.json per PreToolUse da 5–7
+    a 2); decisioni invariate;
+  - la cartella dei plugin rispetta `CLAUDE_CODE_PLUGIN_CACHE_DIR`;
+  - in modalità auto la nota del percorso corretto dice di rifare la chiamata identica con il percorso indicato.
+- **Host non dichiarati fuori dall'esplorazione**: in sandbox e pre-produzione verificate (profili standard e plan) non
+  vengono più negati; in produzione e con ambiente non verificato il diniego resta. Restano negati: host riservati di
+  qualunque cliente (istantanea in session.json a `use env`, unita al file vivo), host non dichiarati nello stesso dominio
+  registrabile dell'ambiente, nomi locali, IP letterali, porte non standard, host che non si risolvono o che risolvono su
+  indirizzi locali o privati (controllo DNS sincrono, fail-closed; non copre il rebinding né un proxy che risolve diversamente).
+- **Testi allineati**: gli script nella pagina sono ammessi solo in esplorazione (README, guida al primo uso, manuale,
+  schema di sessione, skill, agenti, motivo del diniego).
 
 ## 3.4.0 — 2026-12-11
 
