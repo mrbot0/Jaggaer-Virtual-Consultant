@@ -136,6 +136,42 @@
                 "rows_total": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "sample": {
+                  "type": "object",
+                  "description": "XLSX oltre il tetto di righe per foglio (parse-xlsx LIMITS.maxRows): righe conservate = le prime `head` + 1 ogni `stride` delle successive; coverage = rows_kept / rows_total",
+                  "required": [
+                    "method",
+                    "rows_kept",
+                    "rows_total",
+                    "coverage"
+                  ],
+                  "properties": {
+                    "method": {
+                      "type": "string"
+                    },
+                    "head": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "stride": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "rows_kept": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "rows_total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "coverage": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  }
                 }
               }
             }
@@ -370,6 +406,10 @@
             "type": "integer"
           },
           "description": "pagine di sole immagini ancora senza testo (residuo deferred per pagina)"
+        },
+        "parent": {
+          "type": "string",
+          "description": "allegato di un .msg (perf-4): percorso relativo del messaggio che lo contiene"
         }
       }
     }

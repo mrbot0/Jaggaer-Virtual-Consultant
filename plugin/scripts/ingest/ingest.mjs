@@ -5,14 +5,17 @@
 // riepilogo del corpus. Tutto nel workspace di conoscenza (mai nel repository del plugin); solo _inbox/ e
 // sources/units/: la promozione in kb/ passa dalla validazione (§29.6).
 //
-//   ingestFolder(input, { root, scope = "XSC", customer?, origin?, genre?, currentRelease?, onDoc? }) → summary
-//   ingestDoc(ctx, doc, entry) → per-documento { code, units, items, residue, llm, fields, batches, report }
+//   ingestFolder(input, { root, scope = "XSC", customer?, origin?, genre?, currentRelease?, onDoc?, onFile? }) → summary
+//   ingestFolderAsync(input, { ...come ingestFolder, jobs?, docTimeoutMs?, workerHeapMb? }) → Promise del summary
+//     (perf-4, punto 7: lettura dei file in un pool di worker, il resto in ordine nel processo principale; jobs 1 = ingestFolder)
+//   ingestDoc(ctx, doc, entry, { docR? }) → per-documento { code, units, items, residue, llm, fields, batches, report }
 // CLI: node scripts/ingest/ingest.mjs --input <cartella> --root <workspace> [--scope XSC] [--customer ACME]
 //        [--origin vendor|cliente|partner|interno] [--genre tecnica|d'uso|empirica|testimoniale] [--current-release R] [--json]
 import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
+import { availableParallelism, totalmem } from "node:os";
 import YAML from "yaml";
-import { harvest } from "./harvest.mjs";
+import { harvest, harvestAsync } from "./harvest.mjs";
 import { segmentUnits, docIdToken } from "./segment.mjs";
 import { profileDoc, assignDocCode, safeDocKey, recordProfile, writeProfile, validateProfile, ORIGINS, KINDS } from "./profile-doc.mjs";
 import { extractDocument, writeRaw, DOC_BUDGET } from "./extract.mjs";
@@ -36,11 +39,13 @@ export class UsageError extends Error { constructor(m) { super(m); this.name = "
 const GENRES = ["tecnica", "d'uso", "empirica", "testimoniale"];
 
 function previousUnits(db, code) {
-  return db.prepare("select code as id, hash, type, text, section_path, section from units where doc=? order by code").all(code)
+  // ordine numerico dell'indice d'unità (U.DOCnnnn.10000 dopo U.DOCnnnn.9999): stesso documento ⇒ prima la lunghezza
+  return db.prepare("select code as id, hash, type, text, section_path, section from units where doc=? order by length(code), code").all(code)
     .map((r) => ({ id: r.id, hash: r.hash, type: r.type, text: r.text, context: { section_path: r.section_path, section: r.section } }));
 }
 
-export function ingestDoc(ctx, doc, entry) {
+// docR: il documento redatto già calcolato dalla harvest con la stessa redazione (perf-4: niente seconda redazione)
+export function ingestDoc(ctx, doc, entry, { docR: givenR = null } = {}) {
   const { db, paths, scope, origin, genre, kind, currentRelease, today, redaction } = ctx;
   const inbox = paths.inbox(scope);
   const red = { profile: redaction?.profile ?? "strict", units_redacted: 0, masks: {} };
@@ -57,7 +62,7 @@ export function ingestDoc(ctx, doc, entry) {
   // T3 (§31.2, §44.5): unità redatte dopo la segmentazione e prima di essere scritte (strict per il livello S)
   const redact = (u) => { const x = redactor(u); if (x.masks.length) red.units_redacted++; for (const m of x.masks) red.masks[m] = (red.masks[m] ?? 0) + 1; return x.unit; };
   const { units, overflow } = segmentUnits(doc, { docCode: code, previous: prev, redact });
-  const docR = redactDoc(doc, redactor);   // a valle delle unità (profilo, pre-estrazione, righe grezze dei campi) solo redatto
+  const docR = givenR ?? redactDoc(doc, redactor);   // a valle delle unità (profilo, pre-estrazione, righe grezze dei campi) solo redatto
   const profile = profileDoc(docR, units, { keySource: entry.path, docKey: docKeyStored, code, origin, currentRelease, overflow, today, ...(genre ? { genre } : {}), ...(kind ? { kind } : {}) });
   const extraction = extractDocument(docR, units, { profile });
   const acc = accountUnits(units, extraction.items);
@@ -115,7 +120,29 @@ export function ingestDoc(ctx, doc, entry) {
   };
 }
 
-export function ingestFolder(input, { root, scope = "XSC", customer = null, origin = null, genre = null, kind = null, currentRelease = null, onDoc = null, today = new Date().toISOString().slice(0, 10) } = {}) {
+export function ingestFolder(input, opts = {}) {
+  const s = ingestSetup(input, opts);
+  try { return s.finalize(harvest(input, s.harvestOpts)); } finally { s.db.close(); }
+}
+
+// perf-4 (punto 7): come ingestFolder, con la lettura dei file in `jobs` worker (harvestAsync). L'accettazione in ordine,
+// i codici DOC, le unità, il profilo, il DB e le scritture restano nel thread principale come in serie: stesse uscite di
+// jobs = 1 (che è ingestFolder). docTimeoutMs, workerHeapMb: tempo massimo per file e heap per worker (harvest.mjs).
+// Default di jobs: core − 1, al più (memoria totale / 2 GB) − 1 (defaultJobs).
+export async function ingestFolderAsync(input, { jobs = defaultJobs(), docTimeoutMs = undefined, workerHeapMb = undefined, _fault = null, ...opts } = {}) {
+  if (!(Number(jobs) > 1)) return ingestFolder(input, opts);
+  const s = ingestSetup(input, opts);
+  try {
+    const h = await harvestAsync(input, { ...s.harvestOpts, jobs: Number(jobs), ...(docTimeoutMs ? { docTimeoutMs } : {}), ...(workerHeapMb ? { workerHeapMb } : {}), _fault });
+    return s.finalize(h);
+  } finally { s.db.close(); }
+}
+
+export function defaultJobs() {
+  return Math.max(1, Math.min(availableParallelism() - 1, Math.floor(totalmem() / (2 * 1024 ** 3)) - 1));
+}
+
+function ingestSetup(input, { root, scope = "XSC", customer = null, origin = null, genre = null, kind = null, currentRelease = null, onDoc = null, onFile = null, attachLimits = null, today = new Date().toISOString().slice(0, 10) } = {}) {
   if (!root) throw new UsageError("richiesta la radice del workspace di conoscenza (--root)");
   assertOutsidePlugin(root);   // giro 1 (M14): mai nel repository del plugin
   if (!SCOPES.has(scope)) throw new UsageError(`scope sconosciuto: ${scope}`);
@@ -136,34 +163,38 @@ export function ingestFolder(input, { root, scope = "XSC", customer = null, orig
     const ctx = { db, paths, scope, origin: origin ?? (paths.level === "S" ? "vendor" : "cliente"), genre, kind, currentRelease, today, redaction };
     // 18/11/2026 (ciclo di bug fixing): ogni documento passa alla pipeline appena letto (harvest onParsed) invece di tenere
     // in memoria tutta la cartella fino alla fine della harvest (ENEL: oltre 2 GB di heap a metà harvest); stesso ordine e
-    // stessi errori per documento, che non fermano gli altri
-    const h = harvest(input, { root, scope, customer, onParsed: (doc, entry) => {
+    // stessi errori per documento, che non fermano gli altri. perf-4: la harvest redige con la stessa `redaction` e passa
+    // il documento redatto (docR), che ingestDoc riusa invece di ricalcolarlo
+    const onParsed = (doc, entry, docR = null) => {
       try {
-        const r = ingestDoc(ctx, doc, entry);
+        const r = ingestDoc(ctx, doc, entry, { docR });
         docs.push(r);
         if (onDoc) onDoc(r);
       } catch (e) { errors.push({ doc: doc.id, source: redactPath(pathRedactor, doc.meta?.source), error: redactPath(pathRedactor, String(e?.message ?? e)) }); }
-    } });
-    // proposte di alias dai campi grezzi (mai scritte in kb/ dalla pipeline: la promozione le valida)
-    const rawRows = [];
-    const fieldsDir = join(paths.inbox(scope), "fields");
-    if (existsSync(fieldsDir)) {
-      for (const d of docs.filter((x) => x.fields.rows)) {
-        const dir = join(fieldsDir, d.doc_id.replace(/[^A-Za-z0-9._-]+/g, "_"));
-        if (!existsSync(dir)) continue;
-        for (const f of readdirSafe(dir).filter((x) => /\.yaml$/.test(x) && !/^(batch-|_)/.test(x))) rawRows.push(...(YAML.parse(readFileSync(join(dir, f), "utf8"))?.rows ?? []));
+    };
+    const finalize = (h) => {
+      // proposte di alias dai campi grezzi (mai scritte in kb/ dalla pipeline: la promozione le valida)
+      const rawRows = [];
+      const fieldsDir = join(paths.inbox(scope), "fields");
+      if (existsSync(fieldsDir)) {
+        for (const d of docs.filter((x) => x.fields.rows)) {
+          const dir = join(fieldsDir, d.doc_id.replace(/[^A-Za-z0-9._-]+/g, "_"));
+          if (!existsSync(dir)) continue;
+          for (const f of readdirSafe(dir).filter((x) => /\.yaml$/.test(x) && !/^(batch-|_)/.test(x))) rawRows.push(...(YAML.parse(readFileSync(join(dir, f), "utf8"))?.rows ?? []));
+        }
       }
-    }
-    const reg = existsSync(paths.aliases) ? loadRegistry(paths.aliases) : emptyRegistry();
-    const aliasStats = learn(reg, rawRows);
-    mkdirSync(paths.inbox(scope), { recursive: true });
-    writeFileSync(join(paths.inbox(scope), "aliases.proposed.yaml"), YAML.stringify(reg, { lineWidth: 0 }));
-    const bl = backlog(db);
-    writeFileSync(join(paths.inbox(scope), "backlog.yaml"), YAML.stringify({ generated: today, backlog: bl }, { lineWidth: 0 }));
-    const summary = corpusSummary(h, docs, errors, { aliasStats, ms: Date.now() - t0, scope, root: paths.root });
-    writeFileSync(join(paths.inbox(scope), "ingest-summary.yaml"), YAML.stringify(summary, { lineWidth: 0 }));
-    return { ...summary, docs };
-  } finally { db.close(); }
+      const reg = existsSync(paths.aliases) ? loadRegistry(paths.aliases) : emptyRegistry();
+      const aliasStats = learn(reg, rawRows);
+      mkdirSync(paths.inbox(scope), { recursive: true });
+      writeFileSync(join(paths.inbox(scope), "aliases.proposed.yaml"), YAML.stringify(reg, { lineWidth: 0 }));
+      const bl = backlog(db);
+      writeFileSync(join(paths.inbox(scope), "backlog.yaml"), YAML.stringify({ generated: today, backlog: bl }, { lineWidth: 0 }));
+      const summary = corpusSummary(h, docs, errors, { aliasStats, ms: Date.now() - t0, scope, root: paths.root });
+      writeFileSync(join(paths.inbox(scope), "ingest-summary.yaml"), YAML.stringify(summary, { lineWidth: 0 }));
+      return { ...summary, docs };
+    };
+    return { db, finalize, harvestOpts: { root, scope, customer, attachLimits, redaction, onFile, onParsed } };
+  } catch (e) { db.close(); throw e; }
 }
 
 function readdirSafe(dir) { try { return readdirSync(dir); } catch { return []; } }
@@ -200,24 +231,35 @@ export function corpusSummary(h, docs, errors, { aliasStats = null, ms = 0, scop
 }
 
 const HELP = `uso: node scripts/ingest/ingest.mjs --input <cartella> --root <workspace di conoscenza> [--scope XSC] [--customer ACME]
-       [--origin vendor|cliente|partner|interno] [--genre tecnica|d'uso|empirica|testimoniale] [--kind <tipo di documento>] [--current-release R] [--json] [--help]
+       [--origin vendor|cliente|partner|interno] [--genre tecnica|d'uso|empirica|testimoniale] [--kind <tipo di documento>] [--current-release R]
+       [--jobs N] [--doc-timeout <secondi>] [--json] [--help]
 
 /kb ingest (§34.2): harvest della cartella, poi per ogni documento codice DOC (versioni comprese), unità con codici
 stabili, profilo DOC con affidabilità, pre-estrazione T0 con il piano per lo scope-extractor (≤ 80k token per sessione),
 residuo classificato, unità in <ws>/product|customers/<C>/sources/units/ e nel DB, campi grezzi e lotti ≤ 50, report
 di ingestion (_inbox/<scope>/reports/), diff di versione; proposte di alias, backlog DT-025 e riepilogo del corpus
 (_inbox/<scope>/ingest-summary.yaml). Il workspace nasce se assente. Mai scritture in kb/ (§29.6).
+--jobs N: lettura dei file (parser, allegati, redazione) in N worker; codici, unità, profili e DB restano in ordine nel
+processo principale, con le stesse uscite di --jobs 1 (la lettura in serie). Default: core − 1, al più memoria totale /
+2 GB − 1. Memoria: al più N × 2 GB di heap dei worker + i file letti in attesa (2 × N). --doc-timeout: tempo massimo per
+la lettura di un file (default 600 s); un file oltre il tempo, o il cui worker cade o esaurisce la memoria, diventa
+residuo (worker_error) e gli altri proseguono.
 
 Exit code: 0 ok · 1 errore utente (argomenti, cartella assente, scope/origine/genere non validi) · 2 errore di sistema ·
 3 uscita dentro il repository del plugin (rifiutata).`;
 
-function main(argv) {
+async function main(argv) {
   const { opts } = parseArgs(argv);
   const asJson = !!opts.json;
   if (opts.help) { console.log(HELP); return 0; }
   if (!opts.input || !opts.root) return fail(asJson, 1, "richiesti --input <cartella> e --root <workspace>");
+  const jobs = opts.jobs === undefined ? defaultJobs() : Number(opts.jobs);
+  if (!Number.isInteger(jobs) || jobs < 1) return fail(asJson, 1, `--jobs vuole un intero ≥ 1 (ricevuto ${opts.jobs})`);
+  const timeout = opts["doc-timeout"] === undefined ? null : Number(opts["doc-timeout"]);
+  if (timeout !== null && !(timeout > 0)) return fail(asJson, 1, `--doc-timeout vuole i secondi, > 0 (ricevuto ${opts["doc-timeout"]})`);
   try {
-    const r = ingestFolder(opts.input, { root: opts.root, scope: opts.scope ?? "XSC", customer: opts.customer ?? null, origin: opts.origin ?? null, genre: opts.genre ?? null, kind: opts.kind ?? null, currentRelease: opts["current-release"] ?? null });
+    const r = await ingestFolderAsync(opts.input, { root: opts.root, scope: opts.scope ?? "XSC", customer: opts.customer ?? null, origin: opts.origin ?? null, genre: opts.genre ?? null, kind: opts.kind ?? null, currentRelease: opts["current-release"] ?? null,
+      jobs, ...(timeout ? { docTimeoutMs: Math.round(timeout * 1000) } : {}) });
     const { docs, ...summary } = r;
     console.log(JSON.stringify(asJson ? { ok: true, ...summary, docs } : { ok: true, ...summary }, null, asJson ? 0 : 1));
     return 0;
@@ -228,4 +270,4 @@ function main(argv) {
   }
 }
 
-if (isMain(import.meta.url)) process.exit(main(process.argv.slice(2)));
+if (isMain(import.meta.url)) main(process.argv.slice(2)).then((code) => process.exit(code));

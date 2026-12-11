@@ -77,6 +77,27 @@ test("ready e mark: i completati entrano nella coda del digester, gli irrisolti 
   assert.throws(() => mark(ws, LVL, "R.DOC0013.0001", "non-un-codice"), /codice non valido/);
 });
 
+test("SEQ a 5 cifre: documento DOC10000 (stato, lotti, completamenti, coda) e codice digerito con SEQ 10000; 01234 no", () => {
+  const ws = mkdtempSync(join(tmpdir(), "complete5-"));
+  const raw = join(ws, "customers/ENEL/_inbox/XSC/raw");
+  const units = join(ws, "customers/ENEL/sources/units/DOC10000");
+  mkdirSync(raw, { recursive: true });
+  mkdirSync(units, { recursive: true });
+  writeFileSync(join(units, "U.DOC10000.0001.yaml"), YAML.stringify({ id: "U.DOC10000.0001", text: "Testo dell'unità", context: { section: "Formati" } }));
+  writeFileSync(join(raw, "DOC10000.yaml"), "doc: C.ENEL.XSC.DOC.10000\nscope: XSC\ntier: T0\nitems:\n  - raw_id: R.DOC10000.0001\n    source_unit: U.DOC10000.0001\n    section: Formati\n    candidates: [LCY]\n    extraction:\n      subject: null\n    needs_llm: true\n    missing: [subject]\n");
+  assert.equal(status(ws, LVL).totale["da completare"], 1);
+  const b = next(ws, LVL, { max: 5 });
+  assert.equal(b.doc, "DOC10000");
+  assert.equal(b.batch[0].raw_id, "R.DOC10000.0001");
+  assert.equal(b.batch[0].unit.text, "Testo dell'unità");
+  const r = applyCompletions(ws, LVL, [{ raw_id: "R.DOC10000.0001", fields: { subject: "formato" }, citation: { unit: "U.DOC10000.0001" } }]);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.applied[0].status, "completed");
+  assert.ok(ready(ws, LVL).items.some((i) => i.raw_id === "R.DOC10000.0001"));
+  assert.deepEqual(mark(ws, LVL, "R.DOC10000.0001", "C.ENEL.XSC.LCY.10000"), { raw_id: "R.DOC10000.0001", digested_as: "C.ENEL.XSC.LCY.10000" });
+  assert.throws(() => mark(ws, LVL, "R.DOC10000.0001", "C.ENEL.XSC.LCY.01234"), /codice non valido/);
+});
+
 test("CLI: --help, status --json, uso sbagliato ⇒ exit 1", () => {
   const ws = fixture(3);
   const cli = (args) => spawnSync(process.execPath, [join(ROOT, "scripts/ingest/complete.mjs"), ...args], { encoding: "utf8" });
