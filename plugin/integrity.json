@@ -1,6 +1,6 @@
 {
   "version": "3.5.0",
-  "generated_at": "2026-12-11T10:34:05.196Z",
+  "generated_at": "2026-12-11T11:25:17.072Z",
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "68ed6a62784b20af6dec87a13f8feda241e136b29f358b429cc07ed70c49a7b1",
@@ -611,7 +611,7 @@
     "scripts/kb/belief-update.mjs": "23eb5db5021e86b1bea7d47fad43360884bbbedf97798b8defd6ddc9830f201d",
     "scripts/kb/chains.mjs": "965457d0eb85b304f65e85b366bcf5b2de23cb26dd5f6fbb982ed227c6324497",
     "scripts/kb/cluster-rules.mjs": "4a1d8351ef9c15a4c1d39402be9efb795a8327cf928e9e55614328d15b6644c9",
-    "scripts/kb/cluster.mjs": "d57a708cc12007fd6bcf9b11376a51371ec6eb8c0f9bf066c5e634885d1fe5d1",
+    "scripts/kb/cluster.mjs": "71cf67f6d5001285861162f6dd46709b4e94fbabb021d018cdcaf12b027bc160",
     "scripts/kb/codes.mjs": "31697a94b685642292f246e56e1e2acb33e1d441dfae2674670d2fc769a9c98d",
     "scripts/kb/compensation.mjs": "5d812e58f362fa92cfd06b3dfc7451555f98d1c6788aab2af61e320ad32d1f88",
     "scripts/kb/coverage-report.mjs": "5b27ef28e0460fd34e04ece835cb47ef0cdffc19f2d08a532fffafcee16daa66",
@@ -698,7 +698,7 @@
     "skills/agent-manager/references/sequences.md": "e98575be8f1e85d001895c5abbe51d68713521eb37c4fe78762d6d7d7461905a",
     "skills/asking-the-user/SKILL.md": "ffa3aba89032441e7ca65e7afcf2d73f9f76a34fff18287a0fe42d542093b2d8",
     "skills/belief-revision/SKILL.md": "03e16a414943627e3506a1b71435c03b48f23612395d9ff8443c4d422cad1db0",
-    "skills/clustering-rules/SKILL.md": "4a4424b68c03a37cab8fc0cc8849b617a4ccfe27aa1157cc342b3743e073d423",
+    "skills/clustering-rules/SKILL.md": "2a0dc3718dc7de283b236669d5436bcfbf38599bc2f09be0d58e10797e679f29",
     "skills/coding-system/SKILL.md": "e6e5b5d22337d4328d411ff509563c548db191382c14c7de5bf13ab4d1572575",
     "skills/customer-isolation/SKILL.md": "a777e2cad3f445b03ad145b769a1bc81c4e9c2bdab11d7783f5bf896ea985f06",
     "skills/data-safety/SKILL.md": "d6649f3f596a3f2d6e5f509bc8d450e865a08667d082152f6c54f27a0e7a89f8",

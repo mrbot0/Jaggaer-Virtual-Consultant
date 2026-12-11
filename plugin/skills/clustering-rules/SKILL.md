@@ -39,7 +39,7 @@ cluster di partenza sono in `clusters/` del plugin e nel catalogo del prodotto: 
 
 | Operazione | Quando | Come |
 |------------|--------|------|
-| **ammissione** | l'item soddisfa **tutti** i criteri di inclusione e **nessuno** di esclusione | DT-005 con i priori (tasso di quarantena della famiglia) tramite lo script, che scrive la DEC |
+| **ammissione** | l'item soddisfa **tutti** i criteri di inclusione e **nessuno** di esclusione, e ha superato il back-check (§19.14) | DT-005 con i priori (tasso di quarantena della famiglia) tramite lo script, che scrive la DEC; lo script esegue prima il back-check delle bozze e degli item che citano unità: `bloccato` ⇒ non entra (nessuna DEC), torna al digester con le affermazioni non supportate |
 | **rigetto motivato** | un criterio non è soddisfatto | con la regola violata come motivo: torna al digester |
 | **fusione** | sovrapposizione > 70% fra due cluster | proposta, con i due codici |
 | **scissione** | > 40 membri con varianza alta | proposta sulla faccetta che separa |
@@ -47,7 +47,9 @@ cluster di partenza sono in `clusters/` del plugin e nel catalogo del prodotto: 
 | **campionamento** | settimanale, 10% | ricontrolla membri già ammessi con seme deterministico |
 | **deprecazione** | cluster vuoto per 2 digestioni | lo marca lo script |
 
-Righe di esempio (sintassi completa nel `--help` dello script):
+Righe di esempio (sintassi completa nel `--help` dello script; con più codici dopo il cluster, separati da spazi,
+`admit` valuta un lotto: i non ammessi sono in `not_admitted` con il motivo, gli altri entrano, exit 2 se qualcuno
+resta fuori):
 
     node "${CLAUDE_PLUGIN_ROOT}/scripts/kb/cluster.mjs" admit <CL> <codice> --customer <C> --db customers/<C>/knowledge.db --json
     node "${CLAUDE_PLUGIN_ROOT}/scripts/kb/cluster.mjs" quarantine <codice> --reason "<criterio insufficiente>" --customer <C> --db customers/<C>/knowledge.db --json
