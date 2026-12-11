@@ -50,6 +50,8 @@ function corrected(ws, r, want) {
   assert.equal(hso(r).permissionDecision, undefined, "mai un allow: il permesso dell'utente resta");
   assert.deepEqual(hso(r).updatedInput, want);
   assert.match(hso(r).additionalContext ?? "", /percorso corretto/);
+  // punto 7 (11/12/2026): in modalità auto Claude Code può negare la chiamata cambiata; la nota dice di rifarla identica
+  assert.match(hso(r).additionalContext ?? "", /modalità auto.*rifalla identica/);
   assert.ok(existsSync(snapDir(ws)), "la cartella snapshots/ esiste per il server (heap snapshot e screencast non la creano)");
 }
 

@@ -77,7 +77,11 @@ export async function correctionFor(input, env = process.env) {
   if (!fields.length) return null;
   const dir = sessionSnapshotsDir(ctx);
   const what = (f) => `il file di ${call.op}${FIXABLE[call.op].length > 1 ? ` (${f.field})` : ""} era fuori dalla cartella della sessione (${f.from}); il server lo scrive in ${f.to}`;
-  const note = `[pre-dispatch] percorso corretto: ${fields.map(what).join("; ")}. Nelle prossime chiamate usa direttamente un percorso in ${dir}.`;
+  // 11/12/2026 (punti aperti, punto 7): in modalità auto Claude Code fa rivedere al classificatore l'input scritto da Claude,
+  // non quello corretto, e può negare la chiamata cambiata («a hook changed this call's input after auto mode reviewed it»;
+  // esenti solo Bash, PowerShell, Monitor, Edit, Write, NotebookEdit — code.claude.com/docs/en/hooks, «PreToolUse
+  // updatedInput in auto mode»). Rifatta identica, la rivede il classificatore e il pre-dispatch non la cambia più.
+  const note = `[pre-dispatch] percorso corretto: ${fields.map(what).join("; ")}. Nelle prossime chiamate usa direttamente un percorso in ${dir}. Se in modalità auto Claude Code nega questa chiamata perché un hook ne ha cambiato l'input, rifalla identica con il percorso corretto.`;
   const fixed = { ...input, tool_input: { ...ti, ...Object.fromEntries(fields.map((f) => [f.field, f.to])) } };
   const fp = fields.find((f) => f.field === "filePath");
   fixed[CORRECTED_FROM] = { ...(fp ? { field: "filePath", from: fp.from } : {}), fields: fields.map(({ field, from }) => ({ field, from })) };
