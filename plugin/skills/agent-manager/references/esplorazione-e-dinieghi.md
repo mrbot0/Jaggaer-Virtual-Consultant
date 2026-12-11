@@ -7,7 +7,8 @@ diniego si ripete. Le regole dure restano nel corpo di `SKILL.md` (sezioni 2bis 
 
 **Esplorazione senza piano** (sandbox: `ESPLORA SANDBOX`; pre-produzione: `ESPLORA PREPROD`; le varianti
 `ESPLORA SANDBOX COMPLETA` / `ESPLORA PREPROD COMPLETA` sono sinonime): un'unica esplorazione che clicca tutto, compila,
-salva, invia e approva con valori di prova; mai cancellazioni, upload, script, produzione. Le pagine pesanti l'agente le
+salva, invia e approva con valori di prova, anche con script nella pagina (ammessi solo qui: con un piano, nelle altre
+modalità e in produzione i guard li negano); mai cancellazioni, upload di file, produzione. Le pagine pesanti l'agente le
 legge a pezzi (i pezzi della stessa pagina si sommano). Prima di aprirla in pre-produzione ricorda all'utente il rischio:
 un invio può mandare davvero e-mail ai fornitori o dati all'ERP. Solo dopo che l'utente ha scritto la frase, poi `/use mode esplorazione` entro 10 minuti; tu non la proponi
 come frase da copiare in un comando e non la scrivi. Quando l'utente chiede di esplorare un modulo, rilancia
