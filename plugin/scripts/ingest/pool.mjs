@@ -8,7 +8,9 @@
 //     elabora un documento); il tempo di un compito parte quando il worker lo comincia (fine del precedente), non
 //     all'invio. heapMb: tetto dell'heap di ogni worker (resourceLimits.maxOldGenerationSizeMb): oltre, il worker cade
 //     con ERR_WORKER_OUT_OF_MEMORY e il compito diventa un rifiuto oom invece di far cadere l'intero processo.
-//   Protocollo del worker: riceve { id, task }, risponde { id, result } o { id, error }, con finishedAt (Date.now()).
+//   Protocollo del worker: all'avvio { ready: true } quando moduli e stato iniziale sono pronti (il tempo del primo compito
+//   parte da lì: ciò che si carica a richiesta va preparato prima); poi riceve { id, task }, risponde { id, result } o
+//   { id, error }, con finishedAt (Date.now()).
 import { Worker } from "node:worker_threads";
 
 export class WorkerFailure extends Error {

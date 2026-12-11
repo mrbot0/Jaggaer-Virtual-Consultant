@@ -6,12 +6,17 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { parseEntry } from "./harvest.mjs";
 import { makeUnitRedactor } from "./redact.mjs";
+import { getValidator } from "../lib/schemas.mjs";
 
 const { redaction = null, secrets = {}, limits = null, fault = null } = workerData ?? {};
 const redactor = redaction ? makeUnitRedactor({ profile: redaction.profile, names: redaction.names ?? [], env: secrets }) : null;
 const faultRe = fault ? Object.fromEntries(Object.entries(fault).map(([k, v]) => [k, new RegExp(v)])) : null;
 
-parentPort.postMessage({ ready: true });   // moduli caricati: da qui il pool conta il tempo del compito
+// il validatore del documento normalizzato (Ajv e schemi, caricati a richiesta: ~0,5-1 s, di più a macchina carica) si
+// prepara qui, non nel primo file: il tempo massimo di un file misura la sua lettura, non l'avvio del worker
+try { getValidator("parsed-doc.schema.json"); } catch { /* lo stesso errore emergerà, tracciato, nel file */ }
+
+parentPort.postMessage({ ready: true });   // moduli e validatore pronti: da qui il pool conta il tempo del compito
 
 parentPort.on("message", ({ id, task }) => {
   try {

@@ -1,6 +1,6 @@
 {
   "version": "3.4.0",
-  "generated_at": "2026-12-10T19:31:36.332Z",
+  "generated_at": "2026-12-11T08:17:32.694Z",
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "be734d1646d8319c29d3f64c9ae6b9935d8aa98020a741eec6d66e641b99a2ab",
@@ -561,7 +561,7 @@
     "scripts/ingest/doc-diff.mjs": "1203517c78011a7aefa370e077b8d5fcc974f9d00b5938e5c1f51fdae98bc7a9",
     "scripts/ingest/extract.mjs": "a2823a8d295994e90492ce73cffeb55103a52c1e0c4b81d33e36b2b92ca1dc9f",
     "scripts/ingest/field-table.mjs": "ce065b1b2c29f80205f16d9fcea3c0d5dc74e259f594b15cd42465d90f112d85",
-    "scripts/ingest/harvest-worker.mjs": "dd9900382d594b76d7a0c5f7803dc460bd94f30329d7b81c3d7a9e2e9186ccda",
+    "scripts/ingest/harvest-worker.mjs": "8a3e60fcc6017ddf8406132afde26c37ddcfb6d20a91efb2d26069b3c9adaead",
     "scripts/ingest/harvest.mjs": "9a25a02139af043b07b415f73384a4237ba3132f4d58a294a4767316bbd05332",
     "scripts/ingest/ingest.mjs": "1b21650761307b0a5e5367338a920a36efe90dadd4fbf3c7109a5d6d960b4ad4",
     "scripts/ingest/ingestion-report.mjs": "a4c37cbd6f0004066fb243ebaecc578b184963a03004417cc4c16669fd24c34c",
@@ -586,7 +586,7 @@
     "scripts/ingest/parse-xls.mjs": "5134b172bf5411b150f421ba48a84c830cb1e2a1437af522bd4ea681dfab8adf",
     "scripts/ingest/parse-xlsx.mjs": "8a7f5937cfd71154379c0f09605a190b7a7ee335fd140c1479ca4f10df7742f5",
     "scripts/ingest/parse-xsd.mjs": "02fc0712d099cab205ad0f37202e20a3ae47028111b4837c53b51ef6d33a0f3a",
-    "scripts/ingest/pool.mjs": "3f3410227d1fb62d91a7173b8f67ed83f65d6fb49f0cddefd558b6f8cc74d84d",
+    "scripts/ingest/pool.mjs": "145623c8334038652f87203b67c6c26fd08c51f254c4b4d21a202e708dd2de72",
     "scripts/ingest/profile-doc.mjs": "99d0bc27661dca39cbdad4b6c64caa8d5c2b168bb940ad8ad0fb7526f271a297",
     "scripts/ingest/redact.mjs": "a190b8c95a7b64483e036f1c04da405338e6dd3ab4068d31d8ec8e35c45fa7bc",
     "scripts/ingest/residue.mjs": "36ca8bac9fbd29d39862a1b862ce54f6c37c495b14172d4e48052d6d8c77d615",

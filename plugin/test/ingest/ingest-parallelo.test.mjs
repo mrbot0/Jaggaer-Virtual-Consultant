@@ -92,6 +92,16 @@ function findDb(ws) {
 }
 const strip = (r) => JSON.parse(JSON.stringify(r).replace(TS, "<ora>").replace(/"ms":\d+/g, '"ms":0'));
 
+test("il tempo massimo di un file non comprende l'avvio del worker: validatore del documento normalizzato (Ajv, ~0,5-1 s) pronto prima del primo file", async () => {
+  const src = tmp("p4-par-warm-");
+  for (let i = 0; i < 6; i++) writeFileSync(join(src, `nota-${i}.txt`), `Nota ${i}\n\nIl fornitore ${i} va qualificato prima dell'ordine.\n`);
+  const files = [];
+  // 250 ms: molte volte la lettura di un .txt minimo (pochi ms), meno del caricamento di Ajv e dello schema
+  const r = await harvestAsync(src, { root: tmp("p4-par-warm-ws-"), customer: "ACME", scope: "XSC", jobs: 2, docTimeoutMs: 250, onFile: (f) => files.push(f) });
+  assert.deepEqual(files.filter((f) => f.status !== "parsed").map((f) => [f.path, f.residue?.reason]), []);
+  assert.equal(r.stats.parsed, 6);
+});
+
 test("molti duplicati grandi: buffer dei duplicati certi non trattenuti, voci in attesa sotto il tetto (finestra × 4), uscite identiche alla lettura in serie", async () => {
   const src = tmp("p4-par-dup-");
   const para = (i) => `Paragrafo ${i}: il fornitore va qualificato prima dell'ordine e la classe merceologica è obbligatoria.\n\n`;
