@@ -50,16 +50,15 @@ export function privateAddress(addr) {
   const g = v6groups(addr);
   if (!g) return true;
   const embedded = (hi, lo) => privateV4(hi * 65536 + lo);
-  if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0)) {
-    if (g[5] === 0 && g[6] === 0 && g[7] <= 1) return true; // :: e ::1
-    return embedded(g[6], g[7]); // ::ffff:a.b.c.d e ::a.b.c.d
-  }
-  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return embedded(g[6], g[7]); // NAT64
+  // IPv6 per lista ammessa: pubblico solo dentro 2000::/3 (unicast globale), con le eccezioni sotto; fuori ⇒ locale, salvo
+  // l'IPv4 incapsulato riconosciuto (::ffff:a.b.c.d e NAT64 64:ff9b::/96), che vale per l'indirizzo IPv4 che contiene.
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return embedded(g[6], g[7]); // ::ffff:a.b.c.d
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return embedded(g[6], g[7]); // NAT64 /96
+  if ((g[0] & 0xe000) !== 0x2000) return true; // fuori da 2000::/3: ::, ::1, ::a.b.c.d, 64:ff9b:1::/48, ULA, link-local, multicast…
+  if (g[0] === 0x2001 && g[1] === 0x0000) return true; // Teredo (IPv4 offuscato)
+  if ((g[0] === 0x2001 && g[1] === 0x0db8) || (g[0] === 0x3fff && g[1] < 0x1000)) return true; // documentazione (2001:db8::/32, 3fff::/20)
+  if (g[0] === 0x2001 && (g[1] & 0xfff0) === 0x0010) return true; // ORCHID 2001:10::/28
   if (g[0] === 0x2002) return embedded(g[1], g[2]); // 6to4
-  if ((g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0) return true; // link-local, site-local
-  if ((g[0] & 0xfe00) === 0xfc00) return true; // ULA
-  if ((g[0] & 0xff00) === 0xff00) return true; // multicast
-  if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // documentazione
   return false;
 }
 
