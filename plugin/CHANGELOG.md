@@ -6,9 +6,43 @@ Le versioni seguono `x.y.z`. Claude Code tiene i plugin in cache per versione
 aggiunge qui la sua voce. `doctor` (controllo `plugin-version`) e il contesto di avvio della sessione avvisano quando il
 marketplace installato ha una versione più nuova di quella in uso.
 
-## 3.4.0 — 2026-12-10
+## 3.4.0 — 2026-12-11
 
-- branch `perf/velocita-stabilita`: da completare con le modifiche del rilascio.
+Piano velocità e stabilità in dieci punti, ramo `perf/velocita-stabilita`. Le misure sono su questa macchina, con altri
+processi attivi: valgono come ordine di grandezza.
+
+- **Hook più leggeri** (punto 1): `yaml` e i validatori degli agenti si caricano solo quando servono; i quattro hook di
+  PostToolUse girano in un solo processo `post-dispatch.mjs` (stessi matcher, stesso ordine, errori isolati per parte);
+  cache di compilazione di Node sotto `~/.claude/jvc/node-compile` (cartella che i guard negano alla sessione;
+  `JVC_NO_COMPILE_CACHE=1` la spegne). Pre-dispatch su Bash da circa 744 a 372 ms per chiamata (mediana), Edit da 492 a 262.
+- **Correggere invece di negare** (punto 2): `take_snapshot`/`take_screenshot` di Chrome DevTools con `filePath` fuori dalla
+  sessione vengono riscritti nella cartella `snapshots/` della sessione (`updatedInput`); un diniego vince sempre e il
+  guard non restituisce mai "allow".
+- **Dinieghi che dicono cosa fare** (punto 3): ogni motivo porta il comando esatto (navigate verso `base_url`, `env-check`,
+  `use env`, `allowed_hosts`…); dal terzo diniego uguale «smetti di riprovare e riporta il blocco».
+- **Fallimenti silenziosi** (punto 4): coda ALM (auth che lascia le voci pending, invii incerti non ripetuti, `--status`,
+  `--requeue`), step-check, `lesson validate`, `outcomes`/`calibrate`, `learn patterns` (niente più PAT/PBK doppi a ogni
+  esecuzione), `build-payload`, `evidence select`, `checks-run`, baseline, review queue, doctor: si prosegue, l'errore
+  si traccia, exit 2 con `partial`. Isolamento del cliente fail-closed se la sessione è illeggibile.
+- **Codici a 5 cifre** (punto 5): SEQ da 0001 a 9999 come prima, poi da 10000 a 99999; ordine numerico ovunque (`code_key`
+  in SQLite, `code-sort.mjs`), anche per unità e documenti dell'ingestione. Su AVVA ADM i 278 SEL rifiutati ora si scrivono.
+- **Istruzioni degli agenti più leggere** (punto 6): `scope-expert` da 29 a 21 KB, con le procedure rare in
+  `agent-references/scope-expert/` lette su richiesta; dinieghi ed esplorazione di agent-manager in un riferimento.
+- **Ingestione T0 in parallelo** (punto 7): `--jobs N` (worker) e `--doc-timeout`; uscite identiche byte per byte alla
+  lettura in serie; un worker che cade o supera il tempo manda il file al residuo e gli altri proseguono. Guadagno
+  misurato 1,35× sul sottoinsieme ENEL: il limite è nel thread principale.
+- **xlsx enormi e allegati `.msg`** (punto 8): i fogli oltre 64 MB si leggono a flusso con un campione dichiarato
+  (gli 11 file ENEL che erano residuo ora sono letti); tetti su righe incomplete e stringhe condivise; gli allegati dei
+  `.msg` diventano documenti figli.
+- **Atlas più veloce** (punto 9): `atlas-build` con una connessione e i segreti calcolati una volta; indice dell'Atlas
+  incrementale (letture successive da circa 5,8 s a circa 50 ms su 9860 SEL); cache riscaldata al SessionStart
+  (`JVC_NO_WARM=1`). Un SEL riscritto da fuori il plugin si vede entro 2 minuti (`JVC_ATLAS_TRUST_MS=0` per subito).
+- **Versione non aggiornata** (punto 10): doctor e avvio della sessione segnalano un checkout del plugin più nuovo
+  (rosso se manca una versione minore) e un marketplace fermo da più di 7 giorni, con i comandi esatti;
+  `claude --plugin-dir` proposto solo per un checkout il cui remote git coincide con la sorgente del marketplace.
+- **Sicurezza** (revisione automatica dei commit): campionamento xlsx che termina sempre, tetti di memoria nella lettura
+  a flusso e nel pool, `.git` di un checkout non verificato mai seguito verso percorsi UNC, cache di compilazione fuori
+  da workspace e progetti.
 
 ## 3.3.0 — 2026-12-10
 

@@ -3,7 +3,8 @@
 // dimostrativo preparato. Ogni chiamata passa dai veri hook (processi separati), come in Claude Code.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, mkdtempSync, realpathSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { mkWs, seedSession, runHook, decisionOf, reasonOf, cleanEnv, ROOT } from "../helpers/hook-env.mjs";
@@ -86,7 +87,18 @@ test("F0 — doctor verde (nessun rosso, exit 0) su un workspace dimostrativo pr
   // riga di comando con il percorso letterale del plugin, come la scrive Claude Code dopo la sostituzione di ${CLAUDE_PLUGIN_ROOT}
   appendAudit(ws, { session: "sess-demo", customer: null, scope: null, kind: "tool", actor: "manager",
     payload: { tool: "Bash", input_summary: JSON.stringify({ command: `node "${join(ROOT, "scripts/admin/session.mjs")}" use show --json` }), ok: true } });
-  const r = spawnSync(process.execPath, [join(ROOT, "scripts/admin/doctor.mjs"), "--json"], { env: cleanEnv({ ...DEMO_ENV, JVC_WORKSPACE: ws }), encoding: "utf8", timeout: 60000 });
+  // 11/12/2026 (punto 10): plugin-version legge anche la copia del marketplace e il suo lastUpdated dal profilo di Claude
+  // Code; con il profilo reale della macchina il test dipenderebbe da quando l'utente ha aggiornato il marketplace.
+  // Profilo isolato con il marketplace installato alla stessa versione e aggiornato ora ⇒ nessuna deriva da segnalare.
+  const claudeCfg = realpathSync.native(mkdtempSync(join(tmpdir(), "jvc-demo-claude-")));
+  const version = JSON.parse(readFileSync(join(ROOT, ".claude-plugin", "plugin.json"), "utf8")).version;
+  const loc = join(claudeCfg, "plugins", "marketplaces", "jaggaer-vc");
+  mkdirSync(join(loc, ".claude-plugin"), { recursive: true });
+  mkdirSync(join(loc, "plugin", ".claude-plugin"), { recursive: true });
+  writeFileSync(join(loc, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "jaggaer-vc", owner: { name: "demo" }, plugins: [{ name: "jaggaer-virtual-consultant", source: "./plugin" }] }));
+  writeFileSync(join(loc, "plugin", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "jaggaer-virtual-consultant", version }));
+  writeFileSync(join(claudeCfg, "plugins", "known_marketplaces.json"), JSON.stringify({ "jaggaer-vc": { source: { source: "git", url: "https://example.invalid/demo.git" }, installLocation: loc, lastUpdated: new Date().toISOString() } }));
+  const r = spawnSync(process.execPath, [join(ROOT, "scripts/admin/doctor.mjs"), "--json"], { env: cleanEnv({ ...DEMO_ENV, JVC_WORKSPACE: ws, CLAUDE_CONFIG_DIR: claudeCfg }), encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const out = JSON.parse(r.stdout);
   assert.equal(out.ok, true);
