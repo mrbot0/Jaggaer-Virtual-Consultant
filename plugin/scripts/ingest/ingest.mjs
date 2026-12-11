@@ -128,7 +128,7 @@ export function ingestFolder(input, opts = {}) {
 // perf-4 (punto 7): come ingestFolder, con la lettura dei file in `jobs` worker (harvestAsync). L'accettazione in ordine,
 // i codici DOC, le unità, il profilo, il DB e le scritture restano nel thread principale come in serie: stesse uscite di
 // jobs = 1 (che è ingestFolder). docTimeoutMs, workerHeapMb: tempo massimo per file e heap per worker (harvest.mjs).
-// Default di jobs: core − 1, al più (memoria totale / 2 GB) − 1 (defaultJobs).
+// Default di jobs: core − 1, al più (memoria totale / 2 GB) − 1 e al più JOBS_CAP (defaultJobs).
 export async function ingestFolderAsync(input, { jobs = defaultJobs(), docTimeoutMs = undefined, workerHeapMb = undefined, _fault = null, ...opts } = {}) {
   if (!(Number(jobs) > 1)) return ingestFolder(input, opts);
   const s = ingestSetup(input, opts);
@@ -138,8 +138,16 @@ export async function ingestFolderAsync(input, { jobs = defaultJobs(), docTimeou
   } finally { s.db.close(); }
 }
 
-export function defaultJobs() {
-  return Math.max(1, Math.min(availableParallelism() - 1, Math.floor(totalmem() / (2 * 1024 ** 3)) - 1));
+// pa-1 (punto 2): tetto di 4 worker al default. Misure sul sottoinsieme ENEL (311 file, 359 MB): prima del punto 1
+// --jobs 3 e 7 a pari tempo (621,9 s e 613,8 s; in serie 828,4 s) con picco di memoria 2,2 GB contro 3,8 GB; con i
+// punti 1-5, su 295 file ≤ 5 MB, --jobs 2 145,8 s e --jobs 3 166,2 s (picco 2,0 GB in entrambi). In nessuna misura la
+// lettura in parallelo ha usato in media più di 1,25 core (tempo CPU / tempo trascorso): fa da collo di bottiglia il
+// lavoro in ordine nel processo principale (codici, unità, profili, DB, scritture), non i worker; oltre 3 worker cresce
+// solo la memoria (fino a 2 GB di heap ciascuno). 4 = il piano misurato (2-3) più un worker di margine per le cartelle
+// con più file pesanti da leggere (PDF e xlsx grandi). --jobs N resta libero.
+export const JOBS_CAP = 4;
+export function defaultJobs({ cores = availableParallelism(), mem = totalmem(), cap = JOBS_CAP } = {}) {
+  return Math.max(1, Math.min(cores - 1, Math.floor(mem / (2 * 1024 ** 3)) - 1, cap));
 }
 
 function ingestSetup(input, { root, scope = "XSC", customer = null, origin = null, genre = null, kind = null, currentRelease = null, onDoc = null, onFile = null, attachLimits = null, today = new Date().toISOString().slice(0, 10) } = {}) {
@@ -241,7 +249,8 @@ di ingestion (_inbox/<scope>/reports/), diff di versione; proposte di alias, bac
 (_inbox/<scope>/ingest-summary.yaml). Il workspace nasce se assente. Mai scritture in kb/ (§29.6).
 --jobs N: lettura dei file (parser, allegati, redazione) in N worker; codici, unità, profili e DB restano in ordine nel
 processo principale, con le stesse uscite di --jobs 1 (la lettura in serie). Default: core − 1, al più memoria totale /
-2 GB − 1. Memoria: al più N × 2 GB di heap dei worker + i file letti in attesa (2 × N). --doc-timeout: tempo massimo per
+2 GB − 1 e al più 4 (oltre 3-4 worker il tempo non scende: fa da collo di bottiglia il lavoro in ordine). Memoria: al
+più N × 2 GB di heap dei worker + i file letti in attesa (2 × N). --doc-timeout: tempo massimo per
 la lettura di un file (default 600 s); un file oltre il tempo, o il cui worker cade, diventa residuo (worker_error) e gli
 altri proseguono; un file che esaurisce la memoria del worker si rilegge una volta in serie nel processo principale
 (worker_retry: oom), residuo solo se lì non c'è più heap libero di quello del worker.

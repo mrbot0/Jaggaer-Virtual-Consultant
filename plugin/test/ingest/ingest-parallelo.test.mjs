@@ -8,11 +8,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, mkdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { tmpdir } from "node:os";
+import { tmpdir, availableParallelism, totalmem } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { makeCfb, u16 } from "../helpers/cfb-write.mjs";
 import { makeZip } from "../helpers/zip-write.mjs";
-import { ingestFolder, ingestFolderAsync } from "../../scripts/ingest/ingest.mjs";
+import { ingestFolder, ingestFolderAsync, defaultJobs, JOBS_CAP } from "../../scripts/ingest/ingest.mjs";
 import { harvest, harvestAsync, oomRetryAllowed } from "../../scripts/ingest/harvest.mjs";
 
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
@@ -213,6 +213,20 @@ test("oomRetryAllowed: rilettura solo se l'heap libero del processo principale s
   assert.deepEqual(oomRetryAllowed(2048, { heap_size_limit: 4288 * mb, used_heap_size: 500 * mb }), { ok: true, freeMb: 3788 });
   assert.deepEqual(oomRetryAllowed(2048, { heap_size_limit: 2048 * mb, used_heap_size: 100 * mb }), { ok: false, freeMb: 1948 });
   assert.equal(typeof oomRetryAllowed(64).ok, "boolean");
+});
+
+// pa-1, punto 2: oltre 3 worker la lettura non accelera (il lavoro in ordine nel processo principale fa da collo di
+// bottiglia), la memoria sì (fino a 2 GB di heap per worker): tetto JOBS_CAP = 4 al default
+test("default di --jobs: core − 1, al più memoria totale / 2 GB − 1, al più 4; almeno 1", () => {
+  const GB = 1024 ** 3;
+  assert.equal(JOBS_CAP, 4);
+  assert.equal(defaultJobs({ cores: 14, mem: 15.5 * GB }), 4, "14 core e 15,5 GB: prima 6");
+  assert.equal(defaultJobs({ cores: 64, mem: 512 * GB }), 4);
+  assert.equal(defaultJobs({ cores: 4, mem: 32 * GB }), 3, "core − 1");
+  assert.equal(defaultJobs({ cores: 16, mem: 7 * GB }), 2, "memoria totale / 2 GB − 1");
+  assert.equal(defaultJobs({ cores: 1, mem: 64 * GB }), 1);
+  assert.equal(defaultJobs({ cores: 8, mem: 2 * GB }), 1);
+  assert.equal(defaultJobs(), Math.max(1, Math.min(availableParallelism() - 1, Math.floor(totalmem() / (2 * GB)) - 1, 4)));
 });
 
 test("segreti della redazione presenti in ogni worker: il valore di una variabile da segreto è mascherato nel documento normalizzato e nelle unità anche con --jobs N", async () => {
