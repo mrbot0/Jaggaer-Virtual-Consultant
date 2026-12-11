@@ -1,6 +1,6 @@
 {
   "version": "3.5.0",
-  "generated_at": "2026-12-11T09:52:55.924Z",
+  "generated_at": "2026-12-11T10:25:14.801Z",
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "68ed6a62784b20af6dec87a13f8feda241e136b29f358b429cc07ed70c49a7b1",
@@ -577,13 +577,14 @@
     "scripts/ingest/ingest.mjs": "4b3b3240d2f1ed59afcaae638a056deef87cbb8061709065fc99d9feb9a9a208",
     "scripts/ingest/ingestion-report.mjs": "a4c37cbd6f0004066fb243ebaecc578b184963a03004417cc4c16669fd24c34c",
     "scripts/ingest/lib/cli.mjs": "23999ce86ed76bcda860afd546a00fad38161c9224dfa7fc390808822d85df7f",
+    "scripts/ingest/lib/inflate.mjs": "f900216521385966c9f321aa8e0d852f3b4f132df05cab896fc8d210181c34d4",
     "scripts/ingest/lib/office.mjs": "8055a841912bec76b64e7c0a5813ae0edbb75889ab670f3414377ca5264a4315",
     "scripts/ingest/lib/parsed.mjs": "d16816a981b84889504240c55e5c67dc5da60f417d891215857cd9ca8389ed92",
     "scripts/ingest/lib/paths.mjs": "8ee1001475e906552cb2df745af1872dc76ba9b5bd1e2847be6e027720244d90",
     "scripts/ingest/lib/xlsx-sheet.mjs": "8345d78718c63d13f063a0c844a9a05cbb2f93f75309133b3a0777aded1ef22e",
     "scripts/ingest/lib/xml.mjs": "7373c4ee1ea25da8825e42150eebe8be7d4c571d07e4f959c8b44a098ecf50fa",
     "scripts/ingest/lib/zip-write.mjs": "02553f5a2da8300e253e24311a7c44ed55be89f5e102545bdb17c0298eee18a8",
-    "scripts/ingest/lib/zip.mjs": "f2a58fe1f03dad8b93a48336d617c24f2df898e1120eebe2a99ea540e79b5396",
+    "scripts/ingest/lib/zip.mjs": "738baa294fbd8740de3ac7531a7592be1872fe08696b55075a91e37c09f1eee3",
     "scripts/ingest/parse-config-export.mjs": "be60f54799be4b21f45efe73a871506a09115c78a8de001a89fe079357bd06fc",
     "scripts/ingest/parse-docx.mjs": "7d7e9e93dabfe447463a3fa6eba99bf321b971c2b84218b153155148e4447578",
     "scripts/ingest/parse-email.mjs": "243a76ec1ef98849eb9414debca98e19b1e0057cdd630958656935ac7e187c5f",
