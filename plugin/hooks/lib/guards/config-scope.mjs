@@ -196,8 +196,11 @@ function uploadRefusal(ctx, step, ap, a) {
   // il server MCP del browser risolve i percorsi relativi nella SUA cartella corrente, non in quella di Claude: il guard
   // calcolerebbe l'impronta di un file e il server ne caricherebbe un altro. Solo percorsi assoluti.
   if (!isAbsolute(files[0]) || (WIN && !/^([A-Za-z]:[\\/]|[\\/]{2})/.test(files[0]))) return `percorso relativo non ammesso (${files[0]}): il server del browser lo risolverebbe in una cartella diversa; usa il percorso assoluto del file del run`;
-  try { real = realpathSync(files[0]); } catch { return `file da caricare inesistente: ${files[0]}`; }
-  try { realExpected = realpathSync(expected); realRun = realpathSync(runDir); } catch { return "il file compilato del passo non esiste nel run attivo"; }
+  // 11/12/2026 (punti aperti, punto 3): realpath nativo, che espande i nomi brevi 8.3 di Windows (quello JS no: il file del
+  // passo indicato con C:\Users\MARCOP~1\… risultava «file diverso»); ripiego sul JS se il volume non lo supporta
+  const rp = (p) => { try { return realpathSync.native(p); } catch (err) { if (err?.code === "ENOENT") throw err; return realpathSync(p); } };
+  try { real = rp(files[0]); } catch { return `file da caricare inesistente: ${files[0]}`; }
+  try { realExpected = rp(expected); realRun = rp(runDir); } catch { return "il file compilato del passo non esiste nel run attivo"; }
   if (!inside(realExpected, realRun)) return "il file del passo (dopo la risoluzione dei collegamenti) esce dal run attivo";
   if (fold(real) !== fold(realExpected)) return `si carica solo ${step.file.path} (fuori dal run o file diverso: ${files[0]})`;
   let buf;
