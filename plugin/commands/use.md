@@ -36,11 +36,12 @@ tetto dell'ambiente), budget usato/totale, pendenze. Regole:
   produzione è un interruttore dell'utente, vero o falso, e non dà exit 3): si corregge il file fuori sessione.
 - Sul browser (giro di correzione 1): prima di ogni click o input serve una navigate verso un host
   dichiarato (l'origine viene registrata; cambiare scheda o pagina la azzera); gli script nella pagina
-  sono negati ovunque: si legge con snapshot, read_page, get_page_text. Senza piano attivo le azioni
+  sono negati fuori dall'esplorazione (con un piano attivo, nelle modalità nrt, config, ops e diag, in
+  produzione): si legge con snapshot, read_page, get_page_text. Senza piano attivo le azioni
   con effetto sono negate; `mode esplorazione` (in audit, sandbox e pre-produzione) è un'**unica
-  esplorazione**: clicca tutto, compila con valori di prova, salva, invia, approva, conferma i dialoghi; mai
-  cancellazioni, upload di file, script nella pagina, strumenti non classificati, produzione; nessun tetto di
-  azioni per agente. Ogni click vuole un elemento con nome dell'ultima lettura (i click a coordinate sono negati). In
+  esplorazione**: clicca tutto, compila con valori di prova, salva, invia, approva, conferma i dialoghi, ammette
+  script nella pagina e strumenti del browser non classificati; mai cancellazioni, upload di file, produzione;
+  nessun tetto di azioni per agente. Ogni click vuole un elemento con nome dell'ultima lettura (i click a coordinate sono negati). In
   pre-produzione si esplora con Chrome DevTools o con il browser di Claude (fuori dalla sandbox agisce solo in
   esplorazione senza piano; cancellazioni e caricamenti negati). Le pagine
   pesanti ("pagina troppo grande") si leggono **a pezzi**: con DevTools `take_snapshot` con `filePath` assoluto

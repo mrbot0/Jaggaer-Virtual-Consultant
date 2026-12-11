@@ -12,11 +12,14 @@ export const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 export const hookScript = (name) => join(ROOT, "hooks", "scripts", `${name}.mjs`);
 export const SESSION_CLI = join(ROOT, "scripts", "admin", "session.mjs");
 
-const INHERITED = ["JVC_WORKSPACE", "CLAUDE_PROJECT_DIR", "CLAUDE_PLUGIN_ROOT", "JVC_SESSION_ID", "CLAUDE_ENV_FILE", "JVC_TEST_THROW"];
+// CLAUDE_CODE_PLUGIN_CACHE_DIR (11/12/2026, punto 6): vince su CLAUDE_CONFIG_DIR, con cui i test fingono i marketplace
+const INHERITED = ["JVC_WORKSPACE", "CLAUDE_PROJECT_DIR", "CLAUDE_PLUGIN_ROOT", "JVC_SESSION_ID", "CLAUDE_ENV_FILE", "JVC_TEST_THROW", "CLAUDE_CODE_PLUGIN_CACHE_DIR", "JVC_TEST_DNS"];
+// Tabella DNS finta per gli host non dichiarati (hooks/lib/host-resolve.mjs): ogni host risolve su un indirizzo pubblico, così i test non dipendono dalla rete; host-dns.test.mjs la sostituisce per i casi privati.
+export const TEST_DNS_PUBLIC = JSON.stringify({ "*": ["93.184.216.34"] });
 export function cleanEnv(extra = {}) {
   const e = { ...process.env };
   for (const k of INHERITED) delete e[k];
-  return { ...e, ...extra };
+  return { JVC_TEST_DNS: TEST_DNS_PUBLIC, ...e, ...extra };
 }
 
 // Workspace JVC minimo: product/, customers/ACME e customers/BETA con le celle

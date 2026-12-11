@@ -34,7 +34,7 @@ pattern) e, oltre la soglia, scende al gradino successivo. I valori di stabilitÃ
 nel file `decision-tables/DT-008.yaml` (skill `decision-tables`), non li deduci.
 
 Sul browser si legge con gli strumenti di snapshot e di lettura della pagina: **gli script nella pagina sono negati
-ovunque** (niente valutazione di JavaScript per trovare un elemento).
+fuori dall'esplorazione** e comunque non servono a trovare un elemento (niente valutazione di JavaScript).
 
 ## Imparare dalla localizzazione (Â§20.4)
 

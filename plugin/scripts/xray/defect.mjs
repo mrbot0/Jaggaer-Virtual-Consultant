@@ -14,7 +14,8 @@
 // CLI: node scripts/xray/defect.mjs (--finding <file.yaml> | case=<NRT…> run=<RUN> step=<n> summary=<testo>
 //        [expected=…] [observed=…] [classification=…] [doc=… section=…] [precedent=<KEY> precedent_status=fixed
 //        fixed_in=<R>] [evidence=EV-04,EV-06] [id=F-003]) [--publish] [--customer C] [--workspace <dir>] [--json]
-// Exit: 0 costruito (e aperto o in coda) · 1 argomenti · 2 errore di sistema · 3 rifiuto (classe, dominio, ALM).
+// Exit: 0 costruito (e aperto o in coda) · 1 argomenti · 2 errore di sistema, o evidenze con errori di selezione (Defect
+//       costruito, scritto e aperto lo stesso: ok:false, partial:true, errors) · 3 rifiuto (classe, dominio, ALM).
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, resolve as resolvePath, extname } from "node:path";
 import YAML from "yaml";
@@ -113,7 +114,9 @@ export async function buildDefect(ws, { customer, config, finding }) {
   // evidenze strict: il sink xray di DT-009 per il caso; con evidence[] del finding, solo quelle (se strict)
   const selection = selectEvidence(ws, { customer, run, xrayCap: config.attachments_cap ?? 5 });
   // perf-2: file del run illeggibili (piani, checkpoint, metadati EVD) ⇒ evidenze forse mancanti: lo si dice nel Defect
-  for (const e of selection.errors ?? []) warnings.push(`evidenze forse incomplete: ${e.error}`);
+  // 11/12/2026 (punto aperto 2): e sono errori dell'esito (errors ⇒ exit 2, ok:false, partial:true), non solo avvisi
+  const errors = (selection.errors ?? []).map((e) => ({ file: e.file, error: e.error }));
+  for (const e of errors) warnings.push(`evidenze forse incomplete: ${e.error}`);
   const sel = selection.cases[caseId]?.xray ?? [];
   const wanted = Array.isArray(finding.evidence) && finding.evidence.length ? finding.evidence : null;
   const chosen = wanted ? sel.filter((e) => wanted.includes(e.id)) : sel;
@@ -138,7 +141,7 @@ export async function buildDefect(ws, { customer, config, finding }) {
   const id = String(finding.id ?? `${caseId}.${step ?? "x"}`).replace(/[^A-Za-z0-9._-]/g, "_");
   const defect = { summary: strictText(title).slice(0, 250), description, scope, issue_type: type, labels: ["nrt"], precedent: prec ? { key: prec.key, fixed_in: prec.fixed_in ?? null } : null,
     assignee: config.defects?.assignee_by_scope?.[scope] ?? null, attachments };
-  return { id, run, case: caseId, defect, warnings, file: `runs/${run}/defects/${id}.json` };
+  return { id, run, case: caseId, defect, warnings, errors, file: `runs/${run}/defects/${id}.json` };
 }
 
 const HELP = `uso: node scripts/xray/defect.mjs (--finding <file.yaml> | case=<NRT…> run=<RUN> step=<n> summary=<testo> [expected=…]
@@ -152,7 +155,8 @@ of <KEY> (fixed in <R>)" se il precedente è fixed, etichetta scope:<id>. Scrive
 confinato; vince su summary=), per non
 mettere testo non fidato nella riga di comando.
 
-Exit code: 0 ok · 1 argomenti · 2 errore di sistema · 3 rifiuto (classe, dominio, ALM).`;
+Exit code: 0 ok · 1 argomenti · 2 errore di sistema, o evidenze con errori di selezione (Defect costruito, scritto e
+aperto lo stesso: ok:false, partial:true, errors su stderr) · 3 rifiuto (classe, dominio, ALM).`;
 
 // Pubblicazione precedente dello stesso finding (file del Defect nel dossier): la chiave aperta, oppure la voce della
 // coda offline ancora pendente (o già inviata: allora la sua chiave). null ⇒ si pubblica ora.
@@ -215,9 +219,14 @@ export async function run(argv, env = process.env) {
     if (prior) d.warnings.push(prior.key ? `Defect già aperto per questo finding: ${prior.key} (nessun secondo Defect)` : `Defect già in coda offline per questo finding: ${prior.id} (retry-queued lo invierà una volta sola)`);
     const keep = (({ existing, ...rest }) => rest)(published ?? {});
     writeFileAtomic(abs, `${JSON.stringify({ id: d.id, run: d.run, case: d.case, defect: d.defect, warnings: d.warnings, ...(published ? { published: keep } : {}) }, null, 2)}\n`);
-    console.log(asJson ? JSON.stringify({ ok: true, file: d.file, summary: d.defect.summary, attachments: d.defect.attachments.length, warnings: d.warnings, ...(published ? { published } : {}) })
-      : [`${d.file}: ${d.defect.summary}`, published ? (published.queued ? `  in coda offline (${published.id})` : `  aperto ${published.key}`) : "  costruito (non aperto: --publish)", ...d.warnings.map((w) => `  avviso: ${w}`)].join("\n"));
-    return 0;
+    // 11/12/2026 (punto aperto 2): errori della selezione delle evidenze ⇒ il Defect è costruito, scritto e (con --publish)
+    // aperto lo stesso, ma l'esito è parziale (exit 2, ok:false, partial:true) e ogni errore va su stderr
+    const errors = d.errors ?? [];
+    for (const e of errors) console.error(`defect: evidenze forse incomplete — ${e.file}: ${e.error}`);
+    const ok = errors.length === 0;
+    console.log(asJson ? JSON.stringify({ ok, ...(ok ? {} : { partial: true }), file: d.file, summary: d.defect.summary, attachments: d.defect.attachments.length, warnings: d.warnings, ...(ok ? {} : { errors }), ...(published ? { published } : {}) })
+      : [`${d.file}: ${d.defect.summary}`, published ? (published.queued ? `  in coda offline (${published.id})` : `  aperto ${published.key}`) : "  costruito (non aperto: --publish)", ...d.warnings.map((w) => `  avviso: ${w}`), ...errors.map((e) => `  errore: ${e.file}: ${e.error}`)].join("\n"));
+    return ok ? 0 : 2;
   } catch (err) { return failWith(asJson, err); }
 }
 

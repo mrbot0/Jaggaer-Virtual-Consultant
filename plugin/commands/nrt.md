@@ -48,7 +48,9 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
       node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/defect.mjs" --finding <finding.yaml> --customer <C> --json
 
   (`--publish` solo dopo che l'utente ha visto il Defect; ripeterlo sullo stesso finding restituisce la stessa chiave o la
-  stessa voce di coda, mai un secondo Defect). Un test-defect va a `heal`, un errore d'ambiente mai a Defect.
+  stessa voce di coda, mai un secondo Defect). Exit 2 con `partial: true`: il Defect è scritto (e aperto, con
+  `--publish`) ma file del run illeggibili rendono le evidenze forse incomplete (`errors`): riportalo all'utente con i
+  file, non ripeterlo. Un test-defect va a `heal`, un errore d'ambiente mai a Defect.
 - `heal [--apply]` — riparazione dei selettori e dei casi fragili: `Agent(test-mechanic, sonnet)` (linter
   anti-indebolimento, `lint-spec --against`). Senza `--apply` propone la patch; con `--apply` apre una PR che richiede la
   **review umana**: nessun merge automatico, mai.
@@ -69,7 +71,9 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
   `--list`: la prima (dossier, desk, xray per caso). `--desk`: la seconda, foglio dei provini HTML offline
   (`customers/<C>/evidence/desk/<release>/index.html`; chiedi la release se manca). `--redact-check`: la prima, e riporta
   le evidenze selezionate ma **non** pubblicabili (nel dossier e non nel desk: mascheratura non certa) — restano nel
-  dossier, non si pubblicano.
+  dossier, non si pubblicano. Exit 2 con `partial: true`: selezione o desk scritti lo stesso, con errori in `errors`
+  (anche su stderr: file del run illeggibili; per il desk anche evidenze senza file nel dossier): riportali, sono forse
+  incompleti.
 - `push-xray [<RUN>] [--dry-run|--retry-queued]` — pubblicazione per scope (una Test Execution per scope), poi verifica:
 
       node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/publish.mjs" --run <RUN> --customer <C> --json
@@ -77,7 +81,14 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
       node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/retry-queued.mjs" --customer <C> --json
 
   `--dry-run`: aggiungi `--dry-run` alla prima (solo il payload). Jira irraggiungibile ⇒ coda offline, exit 0: la run non
-  fallisce; più tardi `--retry-queued` (la terza), poi di nuovo la seconda. La verifica (la seconda) verifica gli scope
+  fallisce; più tardi `--retry-queued` (la terza), poi di nuovo la seconda. Una voce `uncertain` della terza (exit 3:
+  invio iniziato senza esito registrato) non si ripete mai da sola: chiedi all'utente di verificare nell'ALM se il Defect
+  o l'import esiste. Se c'è, con la chiave e il nome di chi ha verificato (registrati nella voce con l'ora; nessun invio,
+  nessuna cancellazione; per un import la chiave è quella dell'esecuzione, poi di nuovo la seconda):
+
+      node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/retry-queued.mjs" --mark-sent <id> --key <chiave> --by <chi ha verificato> --customer <C> --json
+
+  Se non c'è, `--requeue <id>` al posto di `--mark-sent …` la rimette in coda per il prossimo giro. La verifica (la seconda) verifica gli scope
   pubblicati e riporta quelli ancora in coda in `queued` con `complete: false` e `verified: false` (tutto in coda:
   `status: "in coda"`), exit 0: riportalo così, mai come verificato, e riesegui verify dopo il retry. Exit 3 con
   `failed`: quegli scope non sono pubblicati (motivo nell'esito dello scope), gli altri sì — riportalo e, corretta la
@@ -88,7 +99,9 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
 
   Prima scrivi `report.yaml` nella cartella della sessione con le voci del report: `title`, `release`, e se servono
   `intent`, `assumption`, `next` (elenco), `expected`, `observed`, `errors` (testo libero e dati strutturati stanno solo
-  nel file: in linea i guard li negano). Una voce sta nel file **o** in linea, mai in entrambi (exit 1).
+  nel file: in linea i guard li negano). Una voce sta nel file **o** in linea, mai in entrambi (exit 1). Esiti,
+  fallimenti e verdetto vengono dagli esiti dei piani del run (`runs/<RUN>/results/`, `plan_results` nel report):
+  i piani `stopped` sono fallimenti da classificare con `triage`, i `yellow` e gli esiti illeggibili inconcludenti.
 - `release-check <release>` — orchestrazione completa della release: `plan` → approvazione del piano → `run --suite
   full` per ogni scope → `triage` dei fallimenti → `evidence --desk` → `push-xray` → `report`; il verdetto finale è
   per scope (pass/fail/blocked) con i Defect proposti. Ogni passo come descritto sopra, nello stesso ordine.

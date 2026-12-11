@@ -1,7 +1,8 @@
 // scripts/kb/atlas-warm.mjs — riscaldamento in background delle cache dell'Atlas (punto 9 del piano velocità/stabilità,
 // 10/12/2026). Lanciato staccato da SessionStart (hooks/scripts/session-context.mjs), mai atteso: verifica completa delle
 // cartelle dei SEL dello scope (atlasIndex: cache «atlas-entry» con l'ora della verifica, che observe-append usa senza uno
-// stat per file; buildIndex: cache «atlas-sel» di atlas-build). Così la prima lettura di pagina e il primo atlas-build della
+// stat per file; buildIndex: cache «atlas-sel» di atlas-build e, dall'11/12/2026, «atlas-fld» e «atlas-flw» dei FLD e delle
+// FLW dello scope). Così la prima lettura di pagina e il primo atlas-build della
 // sessione trovano la cache pronta invece di pagare la lettura dei SEL (su AVVA ADM, 9860 file: decine di secondi a freddo).
 //   node scripts/kb/atlas-warm.mjs --workspace <dir> --customer <C> --scope <S>
 // Un solo riscaldamento per cliente e scope alla volta (lock in .jvc/cache, scaduto dopo 10 minuti). Esito ed eventuale

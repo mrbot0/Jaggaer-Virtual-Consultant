@@ -19,7 +19,8 @@
 // grande». Stesse difese di read (voce cifrata, metodo, rapporto di compressione prima di decomprimere, uscita mai oltre
 // la dimensione dichiarata, lunghezza finale = dichiarata, dati corrotti ⇒ ZipError) con tetti propri, perché la memoria
 // non cresce con la voce: maxStreamEntryBytes (2 GB per voce) e maxStreamTotalBytes (4 GB per archivio).
-import { inflateRawSync, createInflateRaw, constants as Z } from "node:zlib";
+import { inflateRawSync, deflateRawSync, createInflateRaw, constants as Z } from "node:zlib";
+import { inflateRawJs, InflateError } from "./inflate.mjs";
 
 export class ZipError extends Error { constructor(m) { super(m); this.name = "ZipError"; } }
 
@@ -34,20 +35,73 @@ export const LIMITS = Object.freeze({
   streamChunkBytes: 1024 * 1024,
 });
 
-// Decompressione deflate raw sincrona a pezzi. Node non ha un'API pubblica sincrona e incrementale (inflateRawSync è in un
-// colpo solo; _processChunk senza callback chiude il flusso dopo il primo pezzo): si usa l'handle nativo di un InflateRaw
-// come fa zlib.js per le chiamate sincrone (writeSync + _writeState), senza chiuderlo fra un pezzo e l'altro. Gli errori di
-// zlib arrivano da handle.onerror, intercettato prima che distrugga lo stream (altrimenti la scrittura successiva su un
-// handle chiuso è un'asserzione nativa che fa cadere il processo). Se l'handle non c'è (versione di Node diversa) →
-// inflateRawSync in un colpo entro il tetto di read, oltre ZipError dichiarato. Coperto da test/ingest/xlsx-stream.test.mjs.
-export function* inflateRawChunks(data, { outBytes = LIMITS.streamChunkBytes, maxOutput = Infinity, inBytes = 1 << 20 } = {}) {
-  const z = createInflateRaw();
+// Decompressione deflate raw sincrona a pezzi. Node 24 non ha un'API pubblica sincrona e incrementale (documentazione di
+// zlib: inflateRawSync decomprime in un colpo, InflateRaw è uno stream asincrono; le funzioni «Iterable Compression»
+// sono sperimentali, dietro --experimental-stream-iter, da Node 25.9, e senza deflate raw). Due motori:
+//   "native"   l'handle nativo di un InflateRaw come lo usa zlib.js per le chiamate sincrone (writeSync + _writeState),
+//              senza chiuderlo fra un pezzo e l'altro (API interne di Node: nativeChunks);
+//   "fallback" solo API pubbliche e codice nostro: le voci entro LIMITS.maxEntryBytes con inflateRawSync in un colpo
+//              (come read), quelle oltre con inflateRawJs (lib/inflate.mjs, deflate in JavaScript, a pezzi) —
+//              stessi byte, memoria limitata anche senza le interne.
+// pa-1, punto 4: il motore si sceglie una volta per processo, al primo uso (inflateBackend): l'handle nativo si usa solo se
+// c'è e supera una prova su dati noti (decompressione a pezzi piccoli identica a inflateRawSync, errore di zlib
+// intercettato su dati corrotti); altrimenti il ripiego. Prima il ripiego scattava solo per un handle assente e, oltre i
+// 64 MB, mandava il file al residuo. Coperto da test/ingest/xlsx-stream.test.mjs e test/ingest/inflate.test.mjs.
+let BACKEND = null;
+export const chooseInflateBackend = (make = createInflateRaw) => (probeNative(make) ? "native" : "fallback");
+export const inflateBackend = () => (BACKEND ??= chooseInflateBackend());
+// solo per i test: "native" | "fallback" | "js" (sempre inflateRawJs, anche per le voci piccole) | null (si riprova)
+export const _setInflateBackend = (b) => { BACKEND = b; };
+
+export function* inflateRawChunks(data, { outBytes = LIMITS.streamChunkBytes, maxOutput = Infinity, inBytes = 1 << 20, wholeMax = LIMITS.maxEntryBytes } = {}) {
+  const b = inflateBackend();
+  if (b === "native") yield* nativeChunks(data, { outBytes, maxOutput, inBytes });
+  else yield* fallbackChunks(data, { outBytes, maxOutput, wholeMax: b === "js" ? -1 : wholeMax });
+}
+
+// ripiego con sole API pubbliche: entro wholeMax (dimensione dichiarata) inflateRawSync con maxOutputLength = dichiarata,
+// poi a pezzi; oltre (o con dimensione ignota) inflateRawJs. Errori come ZipError con i motivi del motore nativo.
+export function* fallbackChunks(data, { outBytes = LIMITS.streamChunkBytes, maxOutput = Infinity, wholeMax = LIMITS.maxEntryBytes } = {}) {
+  const step = Math.max(1, outBytes | 0);
+  if (maxOutput <= wholeMax) {
+    let out;
+    try { out = inflateRawSync(data, { maxOutputLength: Math.max(1, maxOutput) }); }
+    catch (err) { throw new ZipError(err?.code === "ERR_BUFFER_TOO_LARGE" ? `uscita oltre la dimensione dichiarata (${maxOutput} byte)` : `dati compressi non validi: ${err?.message ?? err}`); }
+    for (let i = 0; i < out.length; i += step) yield out.subarray(i, i + step);
+    return;
+  }
+  try {
+    yield* inflateRawJs(data, { outBytes: step, maxOutput });
+  } catch (err) {
+    if (err instanceof InflateError) throw new ZipError(/dichiarata/.test(err.message) ? err.message : `dati compressi non validi: ${err.message}`);
+    throw err;
+  }
+}
+
+// prova del motore nativo su dati noti (pochi ms): pezzi d'ingresso e d'uscita piccoli (il ciclo di writeSync passa più
+// volte da uscita piena e da ingresso consumato), stessa uscita di inflateRawSync, poi un flusso corrotto che deve dare
+// ZipError. make: solo per i test (un InflateRaw senza handle o con un handle che non funziona ⇒ false). Uscita limitata
+// (maxOutput) anche nella prova: un handle che non avanza non gira all'infinito.
+export function probeNative(make = createInflateRaw) {
+  try {
+    const plain = Buffer.from(Array.from({ length: 3000 }, (_, i) => `riga ${i} ${(i * 7919) % 1000} ${"xyz".repeat(i % 5)}\n`).join(""));
+    const packed = deflateRawSync(plain);
+    const got = Buffer.concat([...nativeChunks(packed, { outBytes: 4096, inBytes: 1024, maxOutput: plain.length, make, strict: true })]);
+    if (!got.equals(plain)) return false;
+    try { for (const _ of nativeChunks(Buffer.from([0xff, 0xff, 0xff, 0xff]), { maxOutput: 65536, make, strict: true })) { /* deve fallire */ } } catch (e) { return e instanceof ZipError; }
+    return false;
+  } catch { return false; }
+}
+
+class NoNative extends Error {}
+function* nativeChunks(data, { outBytes = LIMITS.streamChunkBytes, maxOutput = Infinity, inBytes = 1 << 20, make = createInflateRaw, strict = false } = {}) {
+  const z = make();
   const handle = z._handle;
   const state = z._writeState;
-  if (typeof handle?.writeSync !== "function" || !state) {
-    z.close();
-    if (maxOutput > LIMITS.maxEntryBytes) throw new ZipError("decompressione a flusso non disponibile in questa versione di Node: voce oltre il tetto della lettura intera");
-    yield inflateRawSync(data, { maxOutputLength: Math.max(1, Math.min(maxOutput, LIMITS.maxEntryBytes)) });
+  if (typeof handle?.writeSync !== "function" || !(state?.length >= 2)) {
+    z.close?.();
+    if (strict) throw new NoNative();
+    yield* fallbackChunks(data, { outBytes, maxOutput });
     return;
   }
   let failure = null;

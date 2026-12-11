@@ -94,7 +94,9 @@ test("sessione senza dinieghi: tasso 0%, nessun motivo; denyStats su eventi vuot
 });
 
 test("dinieghi veri dei guard (envWs): la console li conta e riporta la ripetizione segnalata dal guard", () => {
-  const ws = envWs({ env: "sandbox", scope: "ADM" });
+  // 11/12/2026 (punti aperti, punto 8, decisione dell'utente): in sandbox con l'impronta verificata un host non dichiarato
+  // non si nega più fuori dall'esplorazione; il diniego resta con l'ambiente non verificato (stessa famiglia del consiglio)
+  const ws = envWs({ env: "sandbox", scope: "ADM", verified: false });
   for (const p of ["a", "b", "c"]) browserCall("guard-environment", ws, "mcp__chrome-devtools__navigate_page", { type: "url", url: `https://evil.example.org/${p}` });
   const r = cli(ws, ["denies", "--json"], "sess-1");
   assert.equal(r.status, 0, r.stderr);

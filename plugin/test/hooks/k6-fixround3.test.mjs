@@ -215,7 +215,9 @@ test("nomi di file di output degli strumenti del browser con caratteri di contro
     const r = browserCall("guard-environment", ws, PW + "browser_take_screenshot", { type: "png", filename: fn });
     assert.equal(decisionOf(r), "deny", JSON.stringify(ch));
   }
-  const ok = browserCall("guard-environment", ws, PW + "browser_take_screenshot", { type: "png", filename: "customers/ACME/.sessions/sess-1/x.png" });
+  // 11/12/2026 (punti aperti, punto 2): un nome relativo Playwright non è più risolto rispetto alla cwd (il server lo salva
+  // sotto la sua .playwright-mcp o la radice MCP, secondo la versione) ⇒ il caso consentito usa il percorso assoluto
+  const ok = browserCall("guard-environment", ws, PW + "browser_take_screenshot", { type: "png", filename: join(ws, "customers/ACME/.sessions/sess-1/x.png") });
   assert.notEqual(decisionOf(ok), "deny", reasonOf(ok));
 });
 

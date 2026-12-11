@@ -1,5 +1,6 @@
 // Documenti e istruzioni dell'esplorazione libera (brief 26/10/2026, punto 5): un'unica esplorazione (salva e invia con
-// valori di prova; mai cancellazioni, upload, script, produzione); le pagine pesanti si leggono a pezzi e i pezzi si
+// valori di prova; mai cancellazioni, upload, produzione; script nella pagina ammessi dal 28/10/2026, profilo esplorazione
+// di policy-profiles.json); le pagine pesanti si leggono a pezzi e i pezzi si
 // sommano; rischio: in pre-produzione un invio può mandare davvero e-mail ai fornitori o dati all'ERP. Nessuna frase
 // letterale dell'utente nel corpo dell'agente.
 import { test } from "node:test";

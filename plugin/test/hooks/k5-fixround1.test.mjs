@@ -102,8 +102,8 @@ test("C3: URL corrente ignoto ⇒ azioni con effetto negate; navigate consentito
   assert.ok(silent(browserCall("guard-environment", ws, `${DT}take_snapshot`, {})));
 });
 
-// ---- Important 1: script nella pagina negati ovunque ----
-test("I1: evaluate_script, javascript_tool, browser_evaluate, run_code_unsafe, initScript negati in ogni ambiente (anche la sola lettura)", () => {
+// ---- Important 1: script nella pagina negati fuori dall'esplorazione ----
+test("I1: evaluate_script, javascript_tool, browser_evaluate, run_code_unsafe, initScript negati fuori dall'esplorazione in ogni ambiente (anche la sola lettura)", () => {
   const ws = envWs();
   nav(ws, "https://acme-sbx.jaggaer.com/");
   const probes = [

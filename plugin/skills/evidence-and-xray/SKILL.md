@@ -42,7 +42,9 @@ La selezione la fa `scripts/evidence/select.mjs` (scrive la selezione nel run); 
 `scripts/evidence/contact-sheet.mjs`; la pubblicazione `scripts/xray/publish.mjs` e la verifica di rilettura
 `scripts/xray/verify.mjs`. Jira irraggiungibile ⇒ **coda offline** e uscita 0: il run non fallisce per l'ALM (verify
 esce con 0 e `status: "in coda"`, `verified: false`: non ancora verificato);
-`scripts/xray/retry-queued.mjs` la riprova più tardi. Le credenziali stanno solo nelle variabili d'ambiente: mai
+`scripts/xray/retry-queued.mjs` la riprova più tardi (`--status` per lo stato; una voce `uncertain`, interrotta durante
+l'invio, non si ripete da sola: si verifica nell'ALM e poi `--requeue <id>` se manca, `--mark-sent <id> --key <K> --by
+<chi>` se c'è già — registrato, mai cancellato). Le credenziali stanno solo nelle variabili d'ambiente: mai
 stamparle, mai chiederle.
 
 ## Il contratto AlmAdapter (§46.5)

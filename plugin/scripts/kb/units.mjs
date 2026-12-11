@@ -40,28 +40,52 @@ export function writeUnits(unitsDir, units) {
   return { dir, files: units.length };
 }
 
+// 11/12/2026 (punti aperti, pa-1 punto 1): `code` di units_fts è UNINDEXED, quindi «delete from units_fts where code=?»
+// scorreva tutta la tabella a ogni unità riscritta (costo quadratico: 55 s su 194 nel profilo di un'ingestione ENEL). Ora
+// la riga FTS di un'unità ha lo stesso rowid della sua riga in units (chiave primaria intera implicita): cancellazione e
+// inserimento per rowid, in tempo logaritmico. Nessuna migrazione: uno schema che resta quello di 0007, stesso contenuto
+// indicizzato (code, text, section) e quindi stessi risultati e punteggi bm25. Un DB scritto prima (rowid FTS assegnati
+// in ordine di inserimento, spostati da ogni riscrittura) si riallinea da sé: prima di scrivere si controlla la riga FTS
+// a quel rowid (una per codice, scritta sempre insieme a units) e, se non è quella dell'unità — o c'è dove non dovrebbe —,
+// units_fts si ricostruisce da units una volta, nella stessa transazione (realignFts).
+const ftsSection = (chapter, section) => `${chapter ?? ""} ${section ?? ""}`.trim();
+
 function stmts(db) {
   return {
-    get: db.prepare("select hash, doc from units where code=?"),
+    db,
+    get: db.prepare("select rowid, hash, doc from units where code=?"),
     up: db.prepare(`insert into units(code, doc, doc_id, type, section, section_path, chapter, page, lang, text, hash, prev, next, path, updated_at)
       values (@code,@doc,@doc_id,@type,@section,@section_path,@chapter,@page,@lang,@text,@hash,@prev,@next,@path,@updated_at)
       on conflict(code) do update set doc=excluded.doc, doc_id=excluded.doc_id, type=excluded.type, section=excluded.section, section_path=excluded.section_path,
       chapter=excluded.chapter, page=excluded.page, lang=excluded.lang, text=excluded.text, hash=excluded.hash, prev=excluded.prev, next=excluded.next,
       path=excluded.path, updated_at=excluded.updated_at`),
-    ftsDel: db.prepare("delete from units_fts where code=?"),
-    ftsIns: db.prepare("insert into units_fts(code, text, section) values (?,?,?)"),
+    ftsAt: db.prepare("select code from units_fts where rowid=?"),
+    ftsDel: db.prepare("delete from units_fts where rowid=?"),
+    ftsIns: db.prepare("insert into units_fts(rowid, code, text, section) values (?,?,?,?)"),
   };
+}
+
+// units_fts ricostruita da units: una riga per unità, con il rowid della sua riga in units (lo stesso testo indicizzato
+// che scrive upsertOne)
+export function realignFts(db) {
+  db.prepare("delete from units_fts").run();
+  const ins = db.prepare("insert into units_fts(rowid, code, text, section) values (?,?,?,?)");
+  for (const r of db.prepare("select rowid, code, text, chapter, section from units").all()) ins.run(r.rowid, r.code, r.text, ftsSection(r.chapter, r.section));
 }
 
 function upsertOne(s, u, path) {
   const prev = s.get.get(u.id);
   // hash e documento invariati ⇒ nessuna scrittura; una nuova versione del DOC riprende le unità invariate (§19.16)
   if (prev?.hash === u.hash && prev?.doc === u.doc) return false;
-  s.up.run({ code: u.id, doc: u.doc, doc_id: u.doc_id ?? null, type: u.type, section: u.context?.section ?? null, section_path: u.context?.section_path ?? null,
+  const info = s.up.run({ code: u.id, doc: u.doc, doc_id: u.doc_id ?? null, type: u.type, section: u.context?.section ?? null, section_path: u.context?.section_path ?? null,
     chapter: u.context?.chapter ?? null, page: u.context?.page ?? null, lang: u.lang ?? u.context?.lang ?? null, text: u.text, hash: u.hash,
     prev: u.context?.prev ?? null, next: u.context?.next ?? null, path, updated_at: new Date().toISOString() });
-  s.ftsDel.run(u.id);
-  s.ftsIns.run(u.id, u.text, `${u.context?.chapter ?? ""} ${u.context?.section ?? ""}`.trim());
+  const rowid = prev ? prev.rowid : info.lastInsertRowid;
+  // allineata: un'unità già nota ha la sua riga FTS al suo rowid, una nuova non trova nulla al suo
+  const at = s.ftsAt.get(rowid);
+  if (prev ? at?.code !== u.id : at !== undefined) { realignFts(s.db); return true; }
+  if (at) s.ftsDel.run(rowid);
+  s.ftsIns.run(rowid, u.id, u.text, ftsSection(u.context?.chapter, u.context?.section));
   return true;
 }
 

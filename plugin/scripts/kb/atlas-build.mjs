@@ -3,10 +3,10 @@
 // "Percorso: <pagina>") nella conoscenza del cliente, tramite writeDraft di atlas-write (validazione, doppioni, codici).
 //   kb atlas-build --session <sid> [--scope <S>] [--customer <C>] [--workspace <dir>] [--json]
 // Exit: 0 ok · 1 uso o registro assente · 2 sistema · 3 cliente diverso dalla sessione.
-import { readFileSync, readdirSync, existsSync, appendFileSync } from "node:fs";
+import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import YAML from "yaml";
-import { writeDraft, enrichField, scopeFields, AtlasWriteError } from "./atlas-write.mjs";
+import { writeDraft, enrichField, scopeFields, scopeItemsCached, AtlasWriteError } from "./atlas-write.mjs";
 import { openDb } from "./db.mjs";
 import { secretEnv } from "../chrome/redact.mjs";
 import { atlasIndex } from "../chrome/atlas.mjs";
@@ -230,12 +230,6 @@ export function buildDrafts(lines, { knownModules = new Map() } = {}) {
   return { pages, fields, sels, routes, effects: effects.map((e) => ({ page: e.from ? doc(e.from) : null, action: e.action, result: e.to ? doc(e.to) : null, result_sig: e.to, module: pages.get(e.from)?.module ?? null, ts: e.ts, ...(e.uncertain ? { uncertain: true } : {}) })) };
 }
 
-function scopeItems(ws, customer, scope, dir) {
-  const d = join(ws, "customers", customer, "kb", "scopes", scope, dir);
-  if (!existsSync(d)) return [];
-  return readdirSync(d).filter((f) => f.endsWith(".yaml")).map((f) => { try { return YAML.parse(readFileSync(join(d, f), "utf8")); } catch { return null; } }).filter(Boolean);
-}
-
 // Voce dell'Atlas (forma di atlasIndex) da un SEL già letto: stessi campi e stessi ripieghi sulle strategie.
 const SEL_CODE = /^[SCL]\.[A-Z0-9]{3,4}\.[A-Z0-9]{3}\.SEL\.(?:\d{4}|[1-9]\d{4})(\.v\d+)?$/;
 const str = (v) => (v === null || v === undefined ? null : String(v));
@@ -262,17 +256,21 @@ function selProjection(text) {
   if (o.strategies !== undefined) p.strategies = o.strategies;
   return p;
 }
-export function buildIndex(ws, customer, scope) {
+// 11/12/2026 (punto aperto 4): anche i FLD e le FLW dello scope dalla stessa cache (scopeItemsCached di atlas-write: oggetti
+// interi, stesso esito della lettura di prima). trustMs: 0 predefinito, perché chi chiama buildIndex scrive (atlas-build) o
+// riscalda la cache (atlas-warm): verifica completa di ogni cartella (SEL del prodotto e del cliente, FLD, FLW). Un lettore
+// può passare { trustMs } (finestra di fiducia di atlasIndex: nomi + mtime della cartella).
+export function buildIndex(ws, customer, scope, { trustMs = 0, now = Date.now() } = {}) {
   const selectors = [];
-  const atlas = atlasIndex(ws, null, scope, { trustMs: 0 });   // chi scrive legge sempre con la verifica completa
+  const atlas = atlasIndex(ws, null, scope, { trustMs, now });
   const d = join(ws, "customers", customer, "kb", "scopes", scope, "selectors");
-  for (const { file, value: o } of readYamlDirCached(ws, d, "atlas-sel", selProjection)) {
+  for (const { file, value: o } of readYamlDirCached(ws, d, "atlas-sel", selProjection, { trustMs, now })) {
     if (!o || typeof o !== "object") continue;
     const code = file.slice(0, -5);
     selectors.push(o);
     if (SEL_CODE.test(code) && o.id === code) atlas.push(atlasEntry(code, o));
   }
-  return { atlas, selectors, fields: scopeFields(ws, customer, scope), flows: scopeItems(ws, customer, scope, "flows") };
+  return { atlas, selectors, fields: scopeFields(ws, customer, scope, { trustMs, now }), flows: scopeItemsCached(ws, customer, scope, "flows", { trustMs, now }) };
 }
 
 export function atlasBuild({ ws, customer, scope, sid }) {

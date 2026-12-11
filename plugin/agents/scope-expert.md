@@ -36,8 +36,10 @@ Classi di precedente nella forma ASCII: `confermato-d-lt-0.2` · `confermato-d-l
   uno strumento di esecuzione dell'agente (corsia compilata opzionale, solo script).
 - **Fuori sandbox le azioni con effetto passano solo da Chrome DevTools MCP**: la famiglia Claude browser vi è di
   sola lettura e navigazione (navigate, read_page, get_page_text, screenshot).
-- Gli **script nella pagina** (evaluate_script, javascript_tool) sono negati nei piani e in produzione; in esplorazione
-  (sandbox e pre-produzione, nessun piano attivo) sono ammessi.
+- Gli **script nella pagina** (evaluate_script, javascript_tool) sono ammessi solo in esplorazione (modalità
+  `esplorazione`, sandbox o pre-produzione, nessun piano attivo); con un piano attivo, nelle altre modalità e in
+  produzione sono negati dal guard (il motivo dice «in ogni ambiente»): leggi con take_snapshot, read_page o
+  get_page_text.
 - Nei piani, prima di ogni click o input serve una navigate verso un host dichiarato; in esplorazione navighi verso
   qualunque host e l'ambiente non verificato non ti ferma.
 - Senza piano attivo le azioni con effetto sono negate. La modalità `esplorazione` la apre **solo l'utente** con la
