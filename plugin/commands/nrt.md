@@ -88,7 +88,9 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
 
   Prima scrivi `report.yaml` nella cartella della sessione con le voci del report: `title`, `release`, e se servono
   `intent`, `assumption`, `next` (elenco), `expected`, `observed`, `errors` (testo libero e dati strutturati stanno solo
-  nel file: in linea i guard li negano). Una voce sta nel file **o** in linea, mai in entrambi (exit 1).
+  nel file: in linea i guard li negano). Una voce sta nel file **o** in linea, mai in entrambi (exit 1). Esiti,
+  fallimenti e verdetto vengono dagli esiti dei piani del run (`runs/<RUN>/results/`, `plan_results` nel report):
+  i piani `stopped` sono fallimenti da classificare con `triage`, i `yellow` e gli esiti illeggibili inconcludenti.
 - `release-check <release>` — orchestrazione completa della release: `plan` → approvazione del piano → `run --suite
   full` per ogni scope → `triage` dei fallimenti → `evidence --desk` → `push-xray` → `report`; il verdetto finale è
   per scope (pass/fail/blocked) con i Defect proposti. Ogni passo come descritto sopra, nello stesso ordine.

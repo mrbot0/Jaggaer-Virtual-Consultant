@@ -1,6 +1,6 @@
 {
   "version": "3.5.0",
-  "generated_at": "2026-12-11T11:25:17.072Z",
+  "generated_at": "2026-12-11T11:30:52.708Z",
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "68ed6a62784b20af6dec87a13f8feda241e136b29f358b429cc07ed70c49a7b1",
@@ -226,7 +226,7 @@
     "commands/cfg.md": "c324cea61904075d203d01176d121fcd166824f7caf5ed6bec79d7d06dcf3719",
     "commands/kb.md": "58b66cb82d83fcfbe6a9082c733f9b8c64c971328b807fc1c8d8fed151ea2212",
     "commands/learn.md": "0698fe51c6137b141df72bb053e9997b27a5e84b8b845466d554fac9f494d3f4",
-    "commands/nrt.md": "51fc03d9a563f501ce6007900d4cba23c440889db413813f4e1281756927336e",
+    "commands/nrt.md": "46c0795d3082c66e9791f4af4055b5bb10954a48845a92b80fe3f0a9430d7aab",
     "commands/ops.md": "fe9d4423392f0b32d7a8cd9aff1af7a19b1a7a30ef19b71f67dadd32cfbe1c06",
     "commands/use.md": "020877f76e8b7cc85e2d786616d640deaa227fb74ef7f7b7226f50e5f5ab32fa",
     "commands/vc.md": "bade3326bea5f9b2dc14e0595224ed3e3cae49f79cc6e11ab898ba1b3c414d2a",
@@ -675,7 +675,7 @@
     "scripts/lib/text-file.mjs": "fb8fcc0773cf42175f1ecd9f678ba35c8d27d547181fe50ae865347376b9074e",
     "scripts/lib/yaml-dir-cache.mjs": "09f1d24ca3a49c14472934c07e72a0358386ba57ea00db2b50734b606ba2b6c5",
     "scripts/lib/yaml-lite.mjs": "4f974c912d1967ef36e1e8c1c8e92ecd00b9bd189b8cf0a8721173a35ce94293",
-    "scripts/report/build-report.mjs": "322b3f5921e816f155dcf82a39ddd47c0b37125ecef4d3ecc1d62acdb191e271",
+    "scripts/report/build-report.mjs": "7c3b5e2bcc85adcd9a6e1e6cf15b16860b0bfcd7f10cfa7b26bba1ff843e51fd",
     "scripts/report/outcome.mjs": "0098ce54b8af5449fc09fe289fe38db6a66c49e40e3d1c8e000e3b8999ed9024",
     "scripts/run/auth-setup.mjs": "effdb17e4ed23e6d03535f3fe5e434c5159513ffe6ac85b61a98f7e4466b074a",
     "scripts/run/baseline.mjs": "b5cc374a3c2caa1d418e1d2c22bdf466b935a8f068d8dc70ce01b7c75223dbf7",
