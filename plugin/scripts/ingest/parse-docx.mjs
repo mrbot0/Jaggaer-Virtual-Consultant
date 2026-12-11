@@ -9,10 +9,17 @@
 //       è lo stato corrente (inserimenti sì, cancellazioni no);
 //     - commenti (word/comments.xml) ancorati alla sezione dove compare il riferimento → sections[].comments[];
 //     - figure (w:drawing, w:pict) con la didascalia vicina ("Figura n", "Figure n", stile Caption/Didascalia);
-//     - pagina approssimata dai salti renderizzati (w:lastRenderedPageBreak, w:br type=page).
+//     - pagina approssimata dai salti renderizzati (w:lastRenderedPageBreak, w:br type=page);
+//     - indice (pa-2, punto 1): le voci di sommario e di indice delle figure non sono contenuto — paragrafi con gli stili
+//       "toc n"/"Sommario n"/"table of figures", dentro un campo TOC chiuso (fldChar begin … instrText "TOC …" … end) o
+//       dentro il controllo di contenuto "Table of Contents", e le righe "titolo ..... 3" di un indice scritto a mano dopo
+//       un titolo "Indice"/"Sommario"; il titolo dell'indice (stile TOC Heading, o "Sommario", "Indice delle figure"… seguito
+//       da voci) non apre una sezione. Le voci vanno in meta.toc (con un avviso), mai in paragraphs: prima "1. Introduzione
+//       3", "2. Processo 4" diventavano un'unità `procedura` e "Indice delle figure" in stile Titolo 1 inghiottiva il
+//       documento (ENEL). Un titolo vero (stile di titolo, testo che non è il nome di un indice) resta un titolo.
 // CLI: node scripts/ingest/parse-docx.mjs --in <file.docx> [--id <id>] [--out <file.json>] [--json]
 import { openZip, ZipError } from "./lib/zip.mjs";
-import { parseXml, local, kids, kid, attr } from "./lib/xml.mjs";
+import { parseXml, local, kids, kid, attr, textOf } from "./lib/xml.mjs";
 
 // Come find di lib/xml.mjs, ma salta i rami mc:Fallback (duplicati di mc:Choice).
 function find(node, name, out = []) {
@@ -30,6 +37,16 @@ import { runParserCli } from "./lib/cli.mjs";
 import { officeMeta } from "./lib/office.mjs";
 
 const HEADING_NAME = /^(?:heading|titolo|berschrift|titre|t[ií]tulo)\s*([1-9])$/i;
+// Stili dell'indice, sul nome (inglese anche in Word italiano: "toc 1", "table of figures", "TOC Heading") e sull'id
+// (localizzato, senza spazi: "Sommario1", "Indicedellefigure", "Titolosommario"). "index n"/"Indice n" = indice analitico.
+const TOC_ENTRY_STYLE = /^(?:toc|sommario|indice|index|inhaltsverzeichnis|verzeichnis|table\s*des\s*mati[eè]res)\s*[1-9]$/i;
+const TOF_STYLE = /^(?:table\s*of\s*(?:figures|authorities)|indice\s*delle\s*figure|abbildungsverzeichnis|table\s*des\s*illustrations)$/i;
+const TOC_TITLE_STYLE = /^(?:toc\s*heading|titolo\s*sommario|inhaltsverzeichnis\s*(?:ü|ue)?berschrift|en-?t[eê]te\s*de\s*table\s*des\s*mati[eè]res)$/i;
+// Il nome di un indice come testo del suo titolo (intero, ":" finale ammesso): "Sommario", "Indice delle figure", "Contents"…
+export const INDEX_TITLE = /^(?:sommario|indice(?:\s+(?:generale|dei\s+contenuti|delle\s+(?:figure|tabelle|illustrazioni)|analitico))?|contenuti|table\s+of\s+contents|contents|index|list\s+of\s+(?:figures|tables)|table\s+of\s+figures|inhaltsverzeichnis|inhalt|abbildungsverzeichnis|tabellenverzeichnis|table\s+des\s+mati[eè]res|[ií]ndice(?:\s+general)?|tabla\s+de\s+contenidos?|contenido)\s*:?$/i;
+// Voce di un indice scritto a mano: tabulazione o puntini di guida, poi il numero di pagina in fondo
+const MANUAL_TOC_ENTRY = /(?:\t|\.{4,}|…{2,}|_{4,})\s*\d{1,4}\s*$/;
+const MAX_TOC_ENTRIES = 500;   // meta.toc: le prime 500 voci (un indice analitico può averne migliaia); l'avviso le conta tutte
 
 function styleMap(zip) {
   const map = new Map();
@@ -45,9 +62,57 @@ function styleMap(zip) {
     else if (outline !== undefined && /^[0-8]$/.test(outline) && /head|titol/i.test(`${name} ${id}`)) level = Number(outline) + 1;
     const caption = /^(caption|didascalia|beschriftung|l[ée]gende)$/i.test(name) || /^(caption|didascalia)$/i.test(String(id));
     const title = /^(title|titolo documento|titolo)$/i.test(name) && !level;
-    map.set(id, { name, level, caption, title });
+    const names = [name.replace(/\s+/g, " ").trim(), String(id ?? "")];
+    const toc = names.some((x) => TOC_ENTRY_STYLE.test(x) || TOF_STYLE.test(x));
+    // "TOC Heading" ha spesso outlineLvl 0 (deriva da Titolo 1): è il titolo dell'indice, non una sezione
+    const tocTitle = names.some((x) => TOC_TITLE_STYLE.test(x));
+    if (toc || tocTitle) level = null;
+    map.set(id, { name, level, caption, title, toc, tocTitle });
   }
   return map;
+}
+
+// Paragrafi dentro un campo TOC (fldChar begin … instrText "TOC …" … end, anche su più paragrafi; w:fldSimple con
+// instr TOC). Solo i campi CHIUSI contano: un campo senza fine (documento rovinato) estenderebbe l'indice a tutto il
+// resto del documento.
+function tocFieldParagraphs(body) {
+  const stack = [];
+  const marks = new Map();
+  let cur = null;
+  const isToc = (f) => /^\s*TOC\b/i.test(f.instr);
+  const visit = (node) => {
+    for (const c of node?.children ?? []) {
+      if (typeof c !== "object") continue;
+      const n = local(c.name);
+      if (n === "Fallback") continue;
+      if (n === "p") {
+        const outer = cur;
+        cur = new Set(stack.filter(isToc));
+        visit(c);
+        for (const f of stack.filter(isToc)) cur.add(f);
+        if (cur.size) marks.set(c, [...cur]);
+        cur = outer;
+        continue;
+      }
+      if (n === "fldChar") {
+        const t = attr(c, "fldCharType");
+        if (t === "begin") stack.push({ instr: "", closed: false });
+        else if (t === "end") { const f = stack.pop(); if (f) f.closed = true; }
+        continue;
+      }
+      if (n === "instrText") {
+        const top = stack[stack.length - 1];
+        if (top) { top.instr += textOf(c); if (cur && isToc(top)) cur.add(top); }
+        continue;
+      }
+      if (n === "fldSimple" && cur && /^\s*TOC\b/i.test(attr(c, "instr") ?? "")) cur.add({ instr: "TOC", closed: true });
+      visit(c);
+    }
+  };
+  visit(body);
+  const out = new Set();
+  for (const [p, fields] of marks) if (fields.some((f) => f.closed)) out.add(p);
+  return out;
 }
 
 function comments(zip) {
@@ -111,9 +176,9 @@ function parseDocxInner(buffer, { id, title, source = null } = {}) {
     const st = styles.get(styleId) ?? { level: null };
     let level = st.level;
     const ol = attr(kid(pPr, "outlineLvl"), "val");
-    if (!level && ol !== undefined && /^[0-8]$/.test(ol)) level = Number(ol) + 1;
+    if (!level && !st.toc && !st.tocTitle && ol !== undefined && /^[0-8]$/.test(ol)) level = Number(ol) + 1;
     const numbered = !!kid(pPr, "numPr");
-    return { level, caption: !!st.caption, title: !!st.title, numbered, style: st.name ?? styleId ?? null };
+    return { level, caption: !!st.caption, title: !!st.title, numbered, style: st.name ?? styleId ?? null, toc: !!st.toc, tocTitle: !!st.tocTitle };
   };
 
   const collectRevisions = (p) => {
@@ -203,20 +268,70 @@ function parseDocxInner(buffer, { id, title, source = null } = {}) {
     sec.tables.push({ headers: headers.map((h) => oneLine(h)), rows: body });
   };
 
-  const walkBody = (node) => {
+  // blocchi del corpo in ordine (paragrafi e tabelle, anche dentro sdt/customXml); gallery = dentro il controllo di
+  // contenuto "Table of Contents"
+  const blocks = [];
+  const collect = (node, gallery = false) => {
     for (const c of kids(node)) {
       const n = local(c.name);
-      if (n === "p") {
-        const info = paragraphInfo(c);
-        handleParagraph(c);
-        lastWasNumbered = info.numbered && !info.level;
-        if (!lastWasNumbered) listCounter = 0;
-      } else if (n === "tbl") { lastWasNumbered = false; listCounter = 0; handleTable(c); }
-      else if (n === "sdt") walkBody(kid(c, "sdtContent") ?? { children: [] });
-      else if (n === "customXml" || n === "smartTag") walkBody(c);
+      if (n === "p" || n === "tbl") blocks.push({ n, node: c, gallery });
+      else if (n === "sdt") {
+        const g = attr(kid(kid(kid(c, "sdtPr"), "docPartObj"), "docPartGallery"), "val") ?? "";
+        collect(kid(c, "sdtContent") ?? { children: [] }, gallery || /^table of contents$/i.test(g.trim()));
+      } else if (n === "customXml" || n === "smartTag") collect(c, gallery);
     }
   };
-  walkBody(body ?? { children: [] });
+  collect(body ?? { children: [] });
+
+  // indice: ruolo di ogni paragrafo ("entry" voce, "title" titolo dell'indice, null contenuto)
+  const inField = tocFieldParagraphs(body ?? { children: [] });
+  const pinfo = blocks.map((b) => {
+    if (b.n !== "p") return null;
+    const raw = runText(b.node, { deleted: false });
+    return { info: paragraphInfo(b.node), raw, text: oneLine(raw) };
+  });
+  // voce per struttura (stile, campo TOC, controllo "Table of Contents"); un titolo vero dentro l'indice resta un titolo
+  const structural = (i) => {
+    const m = pinfo[i];
+    if (!m?.text || m.info.tocTitle) return false;
+    if (!(m.info.toc || inField.has(blocks[i].node) || blocks[i].gallery)) return false;
+    return !(m.info.level && !INDEX_TITLE.test(m.text));
+  };
+  const nextText = (i) => { for (let j = i + 1; j < blocks.length; j++) { if (blocks[j].n !== "p") return null; if (pinfo[j].text) return j; } return null; };
+  const roles = new Array(blocks.length).fill(null);
+  let manual = false;
+  for (let i = 0; i < blocks.length; i++) {
+    const m = pinfo[i];
+    if (!m) { manual = false; continue; }
+    if (!m.text) continue;   // i paragrafi vuoti (fine del campo, spaziature) non interrompono l'indice
+    if (structural(i)) { roles[i] = INDEX_TITLE.test(m.text) ? "title" : "entry"; continue; }
+    if (m.info.tocTitle) { roles[i] = "title"; manual = false; continue; }
+    if (manual && MANUAL_TOC_ENTRY.test(m.raw)) { roles[i] = "entry"; continue; }
+    manual = false;
+    if (INDEX_TITLE.test(m.text)) {
+      const j = nextText(i);
+      if (j !== null && (structural(j) || MANUAL_TOC_ENTRY.test(pinfo[j].raw))) { roles[i] = "title"; manual = !structural(j); }
+    }
+  }
+
+  const toc = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const { n, node } = blocks[i];
+    if (n === "tbl") { lastWasNumbered = false; listCounter = 0; handleTable(node); continue; }
+    if (roles[i]) {
+      page += pageBreaks(node);
+      if (roles[i] === "entry") toc.push(pinfo[i].text);
+      lastWasNumbered = false; listCounter = 0;
+      continue;
+    }
+    handleParagraph(node);
+    lastWasNumbered = pinfo[i].info.numbered && !pinfo[i].info.level;
+    if (!lastWasNumbered) listCounter = 0;
+  }
+  if (toc.length) {
+    doc.meta.toc = toc.slice(0, MAX_TOC_ENTRIES);
+    warn(`indice riconosciuto (sommario, indice delle figure): ${toc.length} voci escluse dalle unità di contenuto (in meta.toc${toc.length > MAX_TOC_ENTRIES ? `, le prime ${MAX_TOC_ENTRIES}` : ""})`);
+  }
   if (docTitle && !title) doc.title = docTitle;
   if (doc.sections[0].path === "0" && !doc.sections[0].paragraphs.length && !doc.sections[0].tables.length && !doc.sections[0].figures.length) doc.sections.shift();
   doc.page_count = page;
