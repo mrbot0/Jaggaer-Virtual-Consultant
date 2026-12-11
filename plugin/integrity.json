@@ -1,6 +1,6 @@
 {
   "version": "3.5.0",
-  "generated_at": "2026-12-11T10:31:33.858Z",
+  "generated_at": "2026-12-11T10:57:21.966Z",
   "algorithm": "sha256",
   "files": {
     ".claude-plugin/plugin.json": "68ed6a62784b20af6dec87a13f8feda241e136b29f358b429cc07ed70c49a7b1",
@@ -603,9 +603,9 @@
     "scripts/ingest/residue.mjs": "36ca8bac9fbd29d39862a1b862ce54f6c37c495b14172d4e48052d6d8c77d615",
     "scripts/ingest/segment.mjs": "9bdb3698af11442c62ebac696b7913e6ba9711fe55c29580e501241dac33dbae",
     "scripts/kb/assign-seq.mjs": "0e6d45f3761a2a9e32c07b8e0712ab0bdc283f6ff75d20ec77f43bc8022893cc",
-    "scripts/kb/atlas-build.mjs": "9de3e213ca16002d7b7be8a994e9cc7d125baa69df1639c58994230373a83935",
-    "scripts/kb/atlas-warm.mjs": "7c5d9d24859607b0cfc0d21be369074be4edbc26e4df070be8caa409ac525d7f",
-    "scripts/kb/atlas-write.mjs": "18a472c7305bd707314b3ddb7e7e56945ff996c92acd1d4de51db78c3dcf201c",
+    "scripts/kb/atlas-build.mjs": "3defd265ccf59824c994a16b7f1ba92e97c4a95700f9d0fe6f26bc4f8f016ea8",
+    "scripts/kb/atlas-warm.mjs": "36e117d26d0cbb450fd7aca709bfed529a0e5691a26f96a7a2a01ac8a210c506",
+    "scripts/kb/atlas-write.mjs": "c59a552bb11a720fb1dd96970c9e0d560383c693730119a8b52323a9997622d9",
     "scripts/kb/backcheck.mjs": "c8a5b17ed982006e52cf1ebace72a3195caf67465f353085554f7b415371a363",
     "scripts/kb/belief-update.mjs": "23eb5db5021e86b1bea7d47fad43360884bbbedf97798b8defd6ddc9830f201d",
     "scripts/kb/chains.mjs": "965457d0eb85b304f65e85b366bcf5b2de23cb26dd5f6fbb982ed227c6324497",
