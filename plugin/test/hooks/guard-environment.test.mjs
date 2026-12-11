@@ -9,6 +9,7 @@ import { writeFileSync, unlinkSync, readFileSync, appendFileSync } from "node:fs
 import { decisionOf, reasonOf, mkWs, seedSession, runHook, ROOT } from "../helpers/hook-env.mjs";
 import { envWs, browserCall, patchSession, sessionPath, navResponse } from "../helpers/env-fixture.mjs";
 import { auditFile } from "../../hooks/lib/audit.mjs";
+import { denyFamily } from "../../hooks/lib/deny-hints.mjs";
 
 const G = "guard-environment";
 const DT = "mcp__chrome-devtools__";
@@ -116,11 +117,19 @@ test("environments.yaml cambiato dopo use env ⇒ ambiente ricaricato (28/10/202
   assert.ok(denied(call(ws, `${DT}take_snapshot`, {})));
 });
 
-test("script nella pagina negati in ogni ambiente, anche in sola lettura e verso host dichiarati (giro di correzione 1, I1)", () => {
+test("script nella pagina negati fuori dall'esplorazione, anche in sola lettura e verso host dichiarati (giro di correzione 1, I1)", () => {
   const ws = envWs();
   nav(ws, "https://acme-sbx.jaggaer.com/");
   const ev = (code) => call(ws, `${DT}evaluate_script`, { function: code });
   assert.ok(denied(ev("() => document.title")));
+  // 11/12/2026: il motivo dice quando sono negati (con un piano attivo, nelle altre modalità, in produzione) e dove sono
+  // ammessi (in esplorazione); prima diceva «in ogni ambiente», falso in esplorazione su sandbox e pre-produzione
+  const why = reasonOf(ev("() => document.title"));
+  assert.doesNotMatch(why, /in ogni ambiente/);
+  assert.match(why, /con un piano attivo, nelle modalità diverse dall'esplorazione e in produzione/);
+  assert.match(why, /in esplorazione \(ESPLORA SANDBOX \/ ESPLORA PREPROD\) sono ammessi/);
+  // l'esplorazione la apre l'utente con la sua frase: il consiglio non manda a workspace-manager, che non può concederla
+  assert.equal(denyFamily(why), "utente");
   assert.ok(denied(ev("() => [...document.querySelectorAll('td')].map(x => x.textContent)")));
   assert.ok(denied(ev("() => fetch('https://acme-sbx.jaggaer.com/api/x').then(r => r.json())")));
   for (const code of [
@@ -135,7 +144,7 @@ test("script nella pagina negati in ogni ambiente, anche in sola lettura e verso
   assert.ok(denied(call(ws, "mcp__Claude_Browser__shortcuts_execute", { id: "x" })), "script non ispezionabile");
   const prod = envWs({ env: "prod" });
   const r = call(prod, `${DT}evaluate_script`, { function: "() => document.title" });
-  assert.ok(denied(r)); assert.match(reasonOf(r), /script nella pagina/);
+  assert.ok(denied(r)); assert.match(reasonOf(r), /script nella pagina/); assert.match(reasonOf(r), /in produzione/);
 });
 
 test("browser_batch: basta un'azione negata per negare il lotto", () => {

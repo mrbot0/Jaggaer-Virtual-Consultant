@@ -149,9 +149,11 @@ export function urlRefusal(raw, env, { customer = null, remedy = true, undeclare
   return null;
 }
 
-// Script nella pagina (giro di correzione 1, I1): negati in ogni ambiente,
-// senza denylist. La lettura passa da snapshot / read_page / get_page_text.
-export const SCRIPT_DENIED = "script nella pagina negati in ogni ambiente (evaluate_script, javascript_tool, browser_evaluate, run_code, initScript): per leggere usa take_snapshot, read_page o get_page_text";
+// Script nella pagina (giro di correzione 1, I1): negati senza denylist dove la policy non concede script_nella_pagina —
+// con un piano attivo, nelle modalità diverse dall'esplorazione e in produzione; in esplorazione (sandbox e pre-produzione,
+// senza piano) sono ammessi (28/10/2026). 11/12/2026: il motivo lo dice, prima diceva «in ogni ambiente».
+// La lettura passa da snapshot / read_page / get_page_text.
+export const SCRIPT_DENIED = "script nella pagina (evaluate_script, javascript_tool, browser_evaluate, run_code, initScript) negati con un piano attivo, nelle modalità diverse dall'esplorazione e in produzione: per leggere usa take_snapshot, read_page o get_page_text; in esplorazione (ESPLORA SANDBOX / ESPLORA PREPROD) sono ammessi";
 
 // File scritti dal server MCP (filePath, filename, outputDirPath, …): solo nelle
 // cartelle di lavoro del cliente attivo (sessione, evidenze, run), mai su file

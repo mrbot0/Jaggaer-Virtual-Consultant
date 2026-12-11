@@ -9,7 +9,7 @@
 //    ambienti del cliente, come la produzione, restano negati);
 //  - dichiarato ma non verificato (env-check) ⇒ solo navigate e letture;
 //  - script nella pagina (evaluate_script, javascript_tool, browser_evaluate,
-//    initScript, run_code) ⇒ deny in ogni ambiente; `other` ⇒ deny;
+//    initScript, run_code) ⇒ deny fuori dall'esplorazione (piano attivo, altre modalità, produzione); `other` ⇒ deny;
 //  - file scritti dal server del browser solo nelle cartelle di lavoro;
 //  - browser_batch: ogni azione valutata in sequenza, basta un deny.
 // Giro di correzione 1 — origine verificata a ogni azione (C3, Minor 3):
