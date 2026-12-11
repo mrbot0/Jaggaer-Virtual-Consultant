@@ -64,6 +64,8 @@ Tier (§26.3): T0 · ciclo cognitivo: ridotto, con precedenti
        node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/defect.mjs" --finding customers/<C>/runs/<RUN>/findings/<id>.yaml --customer <C> --json
        node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/defect.mjs" case=<NRT> run=<RUN> step=<n> --summary-file customers/<C>/.sessions/<sid>/work/<task>/summary.txt classification=regression precedent=<KEY> precedent_status=fixed fixed_in=<R> evidence=<EV> --customer <C> --json
 
+   Exit 2 con `partial: true`: il Defect è scritto, ma file del run illeggibili rendono le evidenze forse incomplete —
+   riporta gli `errors` (file ed errore) nel rapporto, `status: partial`.
    Solo con `inputs.publish: true`: `alm_create_defect` con il Defect costruito (testo redatto, evidenze strict del
    dossier, etichetta `scope:<S>`, riferimento al precedente) e `alm_link` al test.
 6. **RIFLETTERE** — auto-verifica in forma ridotta, profondità `rapida`: i controlli 1, 3, 9 e 11 (§10.4);

@@ -48,7 +48,9 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
       node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/defect.mjs" --finding <finding.yaml> --customer <C> --json
 
   (`--publish` solo dopo che l'utente ha visto il Defect; ripeterlo sullo stesso finding restituisce la stessa chiave o la
-  stessa voce di coda, mai un secondo Defect). Un test-defect va a `heal`, un errore d'ambiente mai a Defect.
+  stessa voce di coda, mai un secondo Defect). Exit 2 con `partial: true`: il Defect è scritto (e aperto, con
+  `--publish`) ma file del run illeggibili rendono le evidenze forse incomplete (`errors`): riportalo all'utente con i
+  file, non ripeterlo. Un test-defect va a `heal`, un errore d'ambiente mai a Defect.
 - `heal [--apply]` — riparazione dei selettori e dei casi fragili: `Agent(test-mechanic, sonnet)` (linter
   anti-indebolimento, `lint-spec --against`). Senza `--apply` propone la patch; con `--apply` apre una PR che richiede la
   **review umana**: nessun merge automatico, mai.
@@ -69,7 +71,9 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
   `--list`: la prima (dossier, desk, xray per caso). `--desk`: la seconda, foglio dei provini HTML offline
   (`customers/<C>/evidence/desk/<release>/index.html`; chiedi la release se manca). `--redact-check`: la prima, e riporta
   le evidenze selezionate ma **non** pubblicabili (nel dossier e non nel desk: mascheratura non certa) — restano nel
-  dossier, non si pubblicano.
+  dossier, non si pubblicano. Exit 2 con `partial: true`: selezione o desk scritti lo stesso, con errori in `errors`
+  (anche su stderr: file del run illeggibili; per il desk anche evidenze senza file nel dossier): riportali, sono forse
+  incompleti.
 - `push-xray [<RUN>] [--dry-run|--retry-queued]` — pubblicazione per scope (una Test Execution per scope), poi verifica:
 
       node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/publish.mjs" --run <RUN> --customer <C> --json
