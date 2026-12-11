@@ -4,12 +4,13 @@
 // immagini si COPIANO nella cartella del caso (gli originali restano nel dossier del run). Nessuna risorsa esterna,
 // nessuno script: testo con escape HTML.
 //
-//   buildDesk(ws, { customer, release, runs[], desk? }) → { index, cases, images }   scrive <desk>/<release>/index.html
-//     e <desk>/<release>/<scope>/<caso>/<nn>.<ext>; più run della stessa release si sommano (caso per caso)
+//   buildDesk(ws, { customer, release, runs[], desk? }) → { index, cases, images, warnings, errors }   scrive
+//     <desk>/<release>/index.html e <desk>/<release>/<scope>/<caso>/<nn>.<ext>; più run della stessa release si sommano
+//     (caso per caso); errors: [{ run, file, error }] (file del run illeggibili, file d'evidenza mancante)
 //
 // CLI: node scripts/evidence/contact-sheet.mjs --release <R> --run <RUN> [--run <RUN>…] [--desk <dir>] [--customer C]
 //      [--workspace <dir>] [--json]      desk di default: customers/<C>/evidence/desk
-// Exit: 0 ok · 1 argomenti · 2 errore di sistema.
+// Exit: 0 ok · 1 argomenti · 2 errore di sistema, o desk scritto con errori (ok:false, partial:true, errors).
 import { mkdirSync, copyFileSync } from "node:fs";
 import { join, resolve as resolvePath, extname, relative } from "node:path";
 import YAML from "yaml";
@@ -60,10 +61,14 @@ export function buildDesk(ws, { customer, release, runs, desk = null }) {
   const tree = {};
   let images = 0;
   const warnings = [];
+  // 11/12/2026 (punto aperto 2): errori ⇒ il desk si scrive lo stesso, ma l'esito è parziale (la CLI esce 2 con ok:false,
+  // partial:true). Errori: file del run illeggibili (selezione) ed evidenze il cui file manca dal dossier — il desk è
+  // incompleto. Avvisi: un file fuori da runs/ non copiato (rifiuto voluto) e il template non usato.
+  const errors = [];
   for (const run of runs) {
     const sel = selectEvidence(ws, { customer, run });
     // perf-2: file del run illeggibili ⇒ evidenze forse mancanti dal desk: segnalate, non in silenzio
-    for (const e of sel.errors ?? []) warnings.push(`${run}: ${e.error} (${e.file})`);
+    for (const e of sel.errors ?? []) errors.push({ run, file: e.file, error: e.error });
     for (const [caseId, c] of Object.entries(sel.cases)) {
       const dir = join(relDir, safe(c.scope), safe(caseId));
       mkdirSync(dir, { recursive: true });
@@ -74,7 +79,8 @@ export function buildDesk(ws, { customer, release, runs, desk = null }) {
         // collegamenti), come per Xray; un file mancante o fuori si segnala, invece di sparire in silenzio
         let src;
         try { src = evidencePath(ws, customer, e.file); } catch (err) {
-          warnings.push(`${run} ${caseId} ${e.id}: ${/inesistente/.test(err.message) ? "evidenza inesistente (file mancante nel dossier)" : "evidenza fuori da runs/ (o dietro un collegamento): non copiata nel desk"} — ${e.file}`);
+          if (/inesistente/.test(err.message)) errors.push({ run, file: e.file, error: `${caseId} ${e.id}: evidenza inesistente (file mancante nel dossier): non copiata nel desk` });
+          else warnings.push(`${run} ${caseId} ${e.id}: evidenza fuori da runs/ (o dietro un collegamento): non copiata nel desk — ${e.file}`);
           continue;
         }
         const name = `${safe(run)}-${safe(e.id)}${extname(src).toLowerCase()}`;
@@ -88,7 +94,7 @@ export function buildDesk(ws, { customer, release, runs, desk = null }) {
   mkdirSync(relDir, { recursive: true });
   writeFileAtomic(index, renderContactSheet({ release, customer, runs, tree }, { warnings }));
   writeFileAtomic(join(relDir, "index.yaml"), YAML.stringify({ release, customer, runs, tree }));
-  return { index, cases: Object.values(tree).reduce((a, s) => a + Object.keys(s).length, 0), images, warnings };
+  return { index, cases: Object.values(tree).reduce((a, s) => a + Object.keys(s).length, 0), images, warnings, errors };
 }
 
 const HELP = `uso: node scripts/evidence/contact-sheet.mjs --release <R> --run <RUN> [--run <RUN>…] [--desk <dir>] [--customer C]
@@ -96,8 +102,9 @@ const HELP = `uso: node scripts/evidence/contact-sheet.mjs --release <R> --run <
 
 Foglio dei provini HTML (release → scope → caso) con link relativi alle immagini copiate in <desk>/<release>/<scope>/<caso>/.
 Solo evidenze pubblicabili (lista desk di evidence select, DT-009). File offline, nessuna risorsa esterna.
+File del run illeggibili o file d'evidenza mancanti: il desk si scrive lo stesso, errori in "errors" e su stderr.
 
-Exit code: 0 ok · 1 argomenti · 2 errore di sistema.`;
+Exit code: 0 ok · 1 argomenti · 2 errore di sistema, o desk scritto con errori (ok:false, partial:true).`;
 
 export function run(argv, env = process.env) {
   const runs = [];
@@ -112,8 +119,10 @@ export function run(argv, env = process.env) {
   try {
     const r = buildDesk(ws, { customer, release: opts.release, runs, desk: opts.desk ?? null });
     for (const w of r.warnings) console.error(`avviso: ${w}`);
-    console.log(asJson ? JSON.stringify({ ok: true, ...r }) : `${r.images} evidenze di ${r.cases} casi → ${r.index}`);
-    return 0;
+    for (const e of r.errors) console.error(`errore: ${e.run}: ${e.file}: ${e.error}`);
+    const ok = r.errors.length === 0;
+    console.log(asJson ? JSON.stringify({ ok, ...(ok ? {} : { partial: true }), ...r }) : `${r.images} evidenze di ${r.cases} casi → ${r.index}${ok ? "" : ` (${r.errors.length} errori: desk forse incompleto)`}`);
+    return ok ? 0 : 2;
   } catch (err) {
     if (err instanceof EvidenceError) return fail(asJson, err.code, err.message);
     return fail(asJson, 2, `errore di sistema: ${err?.message ?? err}`);

@@ -17,7 +17,7 @@
 //
 // Exit code: 0 ok · 1 errore d'uso o bozza non valida · 2 errore di sistema · 3 rifiutato (cliente diverso dalla
 // sessione, piano non riuscito).
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, dirname, resolve, basename } from "node:path";
 import YAML from "yaml";
 import { openDb } from "./db.mjs";
@@ -28,6 +28,7 @@ import { indexItemFile } from "./reindex.mjs";
 import { itemFile } from "../lib/kb-items.mjs";
 import { atlasIndex, atlasLabelIndex, roleCompatible } from "../chrome/atlas.mjs";
 import { normLabel } from "../chrome/snapshot-parse.mjs";
+import { readYamlDirCached } from "../lib/yaml-dir-cache.mjs";
 import { redactText, secretEnv } from "../chrome/redact.mjs";
 import { EFFECT_LABEL } from "../../hooks/lib/guards/config-scope.mjs";
 import { confineInputs } from "../lib/text-file.mjs";
@@ -131,14 +132,25 @@ function buildFlw(it, draft, red) {
   });
 }
 
-// I FLD dello scope del cliente (gli oggetti dei file, nell'ordine della cartella): la base del confronto dei doppioni.
-export function scopeFields(ws, customer, scope) {
-  const dir = join(ws, "customers", customer, "kb", "scopes", scope, "fields");
-  let files = [];
-  try { files = readdirSync(dir).filter((f) => f.endsWith(".yaml")); } catch { return []; }
-  const out = [];
-  for (const f of files) { try { const o = YAML.parse(readFileSync(join(dir, f), "utf8")); if (o) out.push(o); } catch { /* file illeggibile: non è un doppione */ } }
-  return out;
+// Item interi di una cartella dello scope del cliente (fields, flows): gli oggetti dei file, nell'ordine della cartella,
+// solo i valori «veri» (un file illeggibile o con YAML rotto non c'è, come prima).
+// 11/12/2026 (punto aperto 4, lasciato da perf-3): buildIndex di atlas-build rileggeva e rifaceva il parsing YAML di ogni
+// FLD (~820 su AVVA ADM) e FLW (~119) a ogni esecuzione. Ora la cache di scripts/lib/yaml-dir-cache.mjs, la stessa dei SEL
+// e di atlasIndex: l'oggetto intero di ogni file (passato per JSON, come la proiezione dei SEL) con mtime e dimensione del
+// file. trustMs 0 (predefinito, chi scrive: atlas-build, atlas-write, atlas-warm) ⇒ verifica completa, uno stat per file:
+// anche un FLD riscritto sul posto (enrichField) si vede subito. trustMs > 0 (solo per chi legge) ⇒ finestra di fiducia
+// su nomi + mtime della cartella, come atlasIndex. Cache illeggibile o non scrivibile ⇒ lettura dal disco, come prima.
+const ITEM_KINDS = { fields: "atlas-fld", flows: "atlas-flw" };
+const wholeItem = (text) => YAML.parse(text);
+export function scopeItemsCached(ws, customer, scope, dir, { trustMs = 0, now = Date.now() } = {}) {
+  const kind = ITEM_KINDS[dir];
+  if (!kind) throw new Error(`cartella dello scope senza cache: ${dir}`);
+  const d = join(ws, "customers", customer, "kb", "scopes", scope, dir);
+  return readYamlDirCached(ws, d, kind, wholeItem, { trustMs, now }).map((x) => x.value).filter(Boolean);
+}
+// I FLD dello scope del cliente: la base del confronto dei doppioni.
+export function scopeFields(ws, customer, scope, opts = {}) {
+  return scopeItemsCached(ws, customer, scope, "fields", opts);
 }
 
 // 18/11/2026 (ciclo di bug fixing): `fields` = l'elenco già letto (indice di atlas-build); senza, la cartella si legge qui.

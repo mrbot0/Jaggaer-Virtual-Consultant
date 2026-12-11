@@ -157,6 +157,8 @@ test("contact-sheet: un'evidenza che cita un file fuori da runs/ non entra nel d
   const copied = (dir) => (existsSync(dir) ? readdirSync(dir) : []);
   assert.deepEqual(copied(join(ws, "customers/ACME/evidence/desk/R1/P2P/NRT.ACME.P2P.POS.0020")), [], "il file fuori da runs/ non si copia");
   assert.ok(r.warnings.some((w) => /NRT\.ACME\.P2P\.POS\.0020/.test(w) && /fuori/.test(w)), JSON.stringify(r.warnings));
-  assert.ok(r.warnings.some((w) => /NRT\.ACME\.CAT\.POS\.0001/.test(w) && /inesistente|mancante/.test(w)), JSON.stringify(r.warnings));
+  // 11/12/2026 (punto aperto 2): un file d'evidenza mancante è un errore (desk incompleto: la CLI esce 2), non un avviso
+  assert.ok(r.errors.some((e) => /NRT\.ACME\.CAT\.POS\.0001/.test(e.error) && /inesistente|mancante/.test(e.error)), JSON.stringify(r.errors));
+  assert.ok(!r.warnings.some((w) => /inesistente|mancante/.test(w)), JSON.stringify(r.warnings));
   assert.equal(copied(join(ws, "customers/ACME/evidence/desk/R1/P2P/NRT.ACME.P2P.POS.0012")).length, 1, "l'evidenza valida c'è");
 });
