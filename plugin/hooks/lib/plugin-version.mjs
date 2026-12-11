@@ -5,7 +5,9 @@
 // della radice in esecuzione) con integrity.json (deve coincidere: rosso se no) e con la copia del plugin nei marketplace
 // installati (known_marketplaces.json → installLocation, o marketplaces/*): giallo se lì c'è una versione più nuova
 // (reinstallare). File mancanti ⇒ giallo «non verificabile», mai un'eccezione. Solo letture di pochi JSON piccoli
-// (SessionStart: nessuna operazione pesante). Cartella dei plugin di Claude Code: $CLAUDE_CONFIG_DIR/plugins, se no
+// (SessionStart: nessuna operazione pesante). Cartella dei plugin di Claude Code: $CLAUDE_CODE_PLUGIN_CACHE_DIR (la radice
+// stessa, 11/12/2026, punti aperti, punto 6: «Override the plugins root directory … marketplaces and the plugin cache live
+// in subdirectories under this path», code.claude.com/docs/en/env-vars), se no $CLAUDE_CONFIG_DIR/plugins, se no
 // ~/.claude/plugins.
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -27,6 +29,7 @@ export function compareVersions(a, b) {
 }
 
 export function claudePluginsDir(env = process.env) {
+  if (env.CLAUDE_CODE_PLUGIN_CACHE_DIR) return resolve(env.CLAUDE_CODE_PLUGIN_CACHE_DIR);
   if (env.CLAUDE_CONFIG_DIR) return resolve(env.CLAUDE_CONFIG_DIR, "plugins");
   return join(env.USERPROFILE || env.HOME || homedir(), ".claude", "plugins");
 }
