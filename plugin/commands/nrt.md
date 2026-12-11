@@ -77,7 +77,14 @@ effetto si eseguono con Chrome DevTools MCP (il browser di Claude lì legge e na
       node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/retry-queued.mjs" --customer <C> --json
 
   `--dry-run`: aggiungi `--dry-run` alla prima (solo il payload). Jira irraggiungibile ⇒ coda offline, exit 0: la run non
-  fallisce; più tardi `--retry-queued` (la terza), poi di nuovo la seconda. La verifica (la seconda) verifica gli scope
+  fallisce; più tardi `--retry-queued` (la terza), poi di nuovo la seconda. Una voce `uncertain` della terza (exit 3:
+  invio iniziato senza esito registrato) non si ripete mai da sola: chiedi all'utente di verificare nell'ALM se il Defect
+  o l'import esiste. Se c'è, con la chiave e il nome di chi ha verificato (registrati nella voce con l'ora; nessun invio,
+  nessuna cancellazione; per un import la chiave è quella dell'esecuzione, poi di nuovo la seconda):
+
+      node "${CLAUDE_PLUGIN_ROOT}/scripts/xray/retry-queued.mjs" --mark-sent <id> --key <chiave> --by <chi ha verificato> --customer <C> --json
+
+  Se non c'è, `--requeue <id>` al posto di `--mark-sent …` la rimette in coda per il prossimo giro. La verifica (la seconda) verifica gli scope
   pubblicati e riporta quelli ancora in coda in `queued` con `complete: false` e `verified: false` (tutto in coda:
   `status: "in coda"`), exit 0: riportalo così, mai come verificato, e riesegui verify dopo il retry. Exit 3 con
   `failed`: quegli scope non sono pubblicati (motivo nell'esito dello scope), gli altri sì — riportalo e, corretta la

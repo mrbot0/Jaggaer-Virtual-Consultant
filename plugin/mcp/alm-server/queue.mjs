@@ -3,13 +3,14 @@
 // (customers/<C>/runs/<RUN>/xray-payload.json, voce dello scope) e un indice customers/<C>/queue/<id>.json, e
 // restituisce { queued: true, id }. retryQueued() ripete le voci pendenti; le voci non si cancellano mai: passano a
 // status sent (con la chiave ottenuta), failed (errore non di rete: da guardare, non si ripete da sola) o uncertain
-// (invio iniziato senza esito registrato: da verificare nell'ALM, mai reinviata da sola; requeue la rimette pending).
+// (invio iniziato senza esito registrato: da verificare nell'ALM, mai reinviata da sola; requeue la rimette pending se
+// nell'ALM non c'è, markSent la segna inviata con la chiave verificata se c'è).
 // Nessun segreto nella coda: i messaggi d'errore sono già redatti dagli adattatori.
 import { readFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { writeFileAtomic } from "../../hooks/lib/fsx.mjs";
-import { AlmError, safeMessage, strictText } from "./adapter.mjs";
+import { AlmError, safeMessage, strictText, ISSUE_KEY } from "./adapter.mjs";
 import { ownedExecution, customerSession } from "./factory.mjs";
 import { materializeResults, materializeAttachments } from "./payload.mjs";
 
@@ -142,6 +143,45 @@ export class OfflineQueue {
     this.save(e);
     return { id, status: "pending" };
   }
+  // 11/12/2026 (punto aperto 1, lasciato da perf-2): decisione umana su una voce uncertain DOPO la verifica nell'ALM, quando
+  // il Defect o l'import ESISTE (rimetterla in coda aprirebbe un doppione). Diventa sent con la chiave verificata e in
+  // marked_sent si registra chi (by, obbligatorio), quando, la sessione, lo stato e l'errore di prima: nessun invio,
+  // nessuna cancellazione. Import: se l'esecuzione della voce è nota (payload o mappa del run) la chiave deve essere
+  // quella; l'import segnato va in xray-published.json, così verify lo rilegge dall'ALM e la verifica manuale si
+  // controlla. La chiave non diventa «creata dal plugin» (né session.alm.created né xray-executions.json): l'ha
+  // dichiarata una persona. → { id, op, status, key, marked_sent, warnings? } (warnings: registro dell'import non scritto)
+  markSent(id, { key, by, now = new Date() } = {}) {
+    if (!ID.test(String(id ?? ""))) throw new AlmError("input", `voce di coda non valida: ${JSON.stringify(id)}`);
+    const K = String(key ?? "").trim().toUpperCase();
+    if (!ISSUE_KEY.test(K)) throw new AlmError("input", `chiave non valida: ${JSON.stringify(key ?? null)} — la chiave del Defect o della Test Execution verificata nell'ALM (PROGETTO-123)`);
+    const who = String(by ?? "").replace(/\s+/g, " ").trim();
+    if (!who || who.length > 80 || /[\u0000-\u001f\u007f]/.test(who)) throw new AlmError("input", "chi ha verificato nell'ALM mancante o non valido (--by <chi>, al più 80 caratteri)");
+    const e = this.list().find((x) => x.id === id);
+    if (!e) throw new AlmError("input", `voce ${id} assente o illeggibile`);
+    if (e.status !== "uncertain") {
+      const hint = e.status === "pending" ? (e.in_flight_at ? ": esegui prima retry-queued (la passa a uncertain senza reinviarla)" : ": la invia retry-queued")
+        : e.status === "failed" ? ": l'ALM l'ha rifiutata; dopo la verifica si rimette in coda con --requeue" : "";
+      throw new AlmError("input", `voce ${id} in stato ${e.status}: si segnano come inviate solo le voci uncertain (esito ignoto)${hint}`);
+    }
+    let expected = null;
+    if (e.op === "import") {
+      let p = null;
+      try { p = this.payloadOf(e); } catch { /* payload non leggibile: resta la mappa delle esecuzioni */ }
+      expected = p?.execution_key ?? p?.executionKey ?? (e.run && e.scope ? executionFor(this.ws, this.customer, this.checkRun(e.run), e.scope) : null);
+      if (expected && String(expected).toUpperCase() !== K) throw new AlmError("input", `la voce ${id} importa nell'esecuzione ${expected}, non in ${K}: verifica la chiave nell'ALM`);
+    }
+    const at = now.toISOString();
+    const marked = { by: who, at, session: sessionCodeOf(this.ws, this.customer, this.env), previous_status: e.status, previous_error: e.last_error ?? null, in_flight_at: e.in_flight_at ?? null };
+    const sentAt = e.in_flight_at ?? null;
+    delete e.in_flight_at;
+    Object.assign(e, { status: "sent", key: K, sent_at: sentAt, last_error: null, marked_sent: marked });
+    this.save(e);
+    const warnings = [];
+    if (e.op === "import" && e.run && e.scope) {
+      try { recordPublished(this.ws, this.customer, e.run, e.scope, { execution_key: K, imported_at: sentAt ?? at, via: id, marked_sent: { by: who, at } }); } catch (err) { warnings.push(`xray-published.json non aggiornato (${K}): ${errText(err)} — verify non vedrà questo scope`); }
+    }
+    return { id, op: e.op, status: "sent", key: K, marked_sent: marked, ...(warnings.length ? { warnings } : {}) };
+  }
   payloadOf(entry) {
     if (!entry.payload_ref) return entry.payload;
     const doc = readPayload(this.ws, this.customer, this.checkRun(entry.run));
@@ -212,7 +252,7 @@ export class OfflineQueue {
     for (let i = 0; i < pending.length; i++) {
       const e = pending[i];
       if (e.in_flight_at) {
-        const msg = `esito ignoto: invio iniziato il ${e.in_flight_at} senza esito registrato — verificare nell'ALM se ${e.op === "defect" ? "il Defect" : "l'import"} esiste; se no, retry-queued --requeue ${e.id}`;
+        const msg = `esito ignoto: invio iniziato il ${e.in_flight_at} senza esito registrato — verificare nell'ALM se ${e.op === "defect" ? "il Defect" : "l'import"} esiste; se sì, retry-queued --mark-sent ${e.id} --key <chiave> --by <chi ha verificato>; se no, retry-queued --requeue ${e.id}`;
         Object.assign(e, { status: "uncertain", last_error: msg });
         trySave(e);
         out.uncertain.push({ id: e.id, op: e.op, error: msg });
