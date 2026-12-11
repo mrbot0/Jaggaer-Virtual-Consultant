@@ -53,6 +53,11 @@ const MANUAL_TAIL = 80;
 const MAX_TOC_ENTRY_CHARS = 400;
 const isManualEntry = (raw) => raw.length <= MAX_TOC_ENTRY_CHARS && MANUAL_TOC_ENTRY.test(raw.trimEnd().slice(-MANUAL_TAIL));
 const MAX_TOC_ENTRIES = 500;   // meta.toc: le prime 500 voci (un indice analitico può averne migliaia); l'avviso le conta tutte
+// Tetti del riconoscimento per campo (revisione di sicurezza): profondità dei campi aperti e campi in tutto il documento;
+// oltre, il riconoscimento dai campi TOC si disattiva con un avviso (restano stili e controlli di contenuto).
+const MAX_FIELD_DEPTH = 64;
+const MAX_FIELDS = 50000;
+const MAX_INSTR = 256;   // del codice di campo basta l'inizio («TOC \o …»)
 
 function styleMap(zip) {
   const map = new Map();
@@ -81,44 +86,61 @@ function styleMap(zip) {
 // Paragrafi dentro un campo TOC (fldChar begin … instrText "TOC …" … end, anche su più paragrafi; w:fldSimple con
 // instr TOC). Solo i campi CHIUSI contano: un campo senza fine (documento rovinato) estenderebbe l'indice a tutto il
 // resto del documento.
+// 11/12/2026 (revisione di sicurezza, pa-2): per ogni paragrafo si copiava lo stack dei campi aperti (O(campi × paragrafi)
+// con molti begin senza fine). Ora una pila dei soli campi TOC aperti e, per paragrafo, al più tre riferimenti (TOC aperto
+// all'inizio, il primo che diventa TOC dentro il paragrafo, TOC aperto alla fine); tetti a profondità e numero dei campi.
+// → { paragraphs: Set dei paragrafi in un campo TOC chiuso, overflow: null | motivo del tetto superato }
 function tocFieldParagraphs(body) {
   const stack = [];
+  const tocOpen = [];
   const marks = new Map();
+  const TOC_RE = /^\s*TOC\b/i;
   let cur = null;
-  const isToc = (f) => /^\s*TOC\b/i.test(f.instr);
+  let fields = 0;
+  let overflow = null;
   const visit = (node) => {
     for (const c of node?.children ?? []) {
+      if (overflow) return;
       if (typeof c !== "object") continue;
       const n = local(c.name);
       if (n === "Fallback") continue;
       if (n === "p") {
         const outer = cur;
-        cur = new Set(stack.filter(isToc));
+        cur = { start: tocOpen.at(-1) ?? null, within: null, simple: false };
         visit(c);
-        for (const f of stack.filter(isToc)) cur.add(f);
-        if (cur.size) marks.set(c, [...cur]);
+        const refs = [cur.start, cur.within, tocOpen.at(-1) ?? null].filter(Boolean);
+        if (refs.length || cur.simple) marks.set(c, { refs, simple: cur.simple });
         cur = outer;
         continue;
       }
       if (n === "fldChar") {
         const t = attr(c, "fldCharType");
-        if (t === "begin") stack.push({ instr: "", closed: false });
-        else if (t === "end") { const f = stack.pop(); if (f) f.closed = true; }
+        if (t === "begin") {
+          if (stack.length >= MAX_FIELD_DEPTH) { overflow = `più di ${MAX_FIELD_DEPTH} campi annidati aperti`; return; }
+          if (++fields > MAX_FIELDS) { overflow = `più di ${MAX_FIELDS} campi`; return; }
+          stack.push({ instr: "", toc: false, closed: false });
+        } else if (t === "end") {
+          const f = stack.pop();
+          if (f) { f.closed = true; if (f.toc && tocOpen.at(-1) === f) tocOpen.pop(); }
+        }
         continue;
       }
       if (n === "instrText") {
-        const top = stack[stack.length - 1];
-        if (top) { top.instr += textOf(c); if (cur && isToc(top)) cur.add(top); }
+        const top = stack.at(-1);
+        if (top && !top.toc && top.instr.length < MAX_INSTR) {
+          top.instr += textOf(c).slice(0, MAX_INSTR);
+          if (TOC_RE.test(top.instr)) { top.toc = true; tocOpen.push(top); if (cur && !cur.within) cur.within = top; }
+        }
         continue;
       }
-      if (n === "fldSimple" && cur && /^\s*TOC\b/i.test(attr(c, "instr") ?? "")) cur.add({ instr: "TOC", closed: true });
+      if (n === "fldSimple" && cur && TOC_RE.test(attr(c, "instr") ?? "")) cur.simple = true;
       visit(c);
     }
   };
   visit(body);
-  const out = new Set();
-  for (const [p, fields] of marks) if (fields.some((f) => f.closed)) out.add(p);
-  return out;
+  const paragraphs = new Set();
+  if (!overflow) for (const [p, m] of marks) if (m.simple || m.refs.some((f) => f.closed)) paragraphs.add(p);
+  return { paragraphs, overflow };
 }
 
 function comments(zip) {
@@ -290,7 +312,8 @@ function parseDocxInner(buffer, { id, title, source = null } = {}) {
   collect(body ?? { children: [] });
 
   // indice: ruolo di ogni paragrafo ("entry" voce, "title" titolo dell'indice, null contenuto)
-  const inField = tocFieldParagraphs(body ?? { children: [] });
+  const { paragraphs: inField, overflow } = tocFieldParagraphs(body ?? { children: [] });
+  if (overflow) warn(`campi del documento oltre il limite (${overflow}): riconoscimento dell'indice dai campi TOC disattivato (restano stili e controlli di contenuto)`);
   const pinfo = blocks.map((b) => {
     if (b.n !== "p") return null;
     const raw = runText(b.node, { deleted: false });
@@ -303,7 +326,9 @@ function parseDocxInner(buffer, { id, title, source = null } = {}) {
     if (!(m.info.toc || inField.has(blocks[i].node) || blocks[i].gallery)) return false;
     return !(m.info.level && !INDEX_TITLE.test(m.text));
   };
-  const nextText = (i) => { for (let j = i + 1; j < blocks.length; j++) { if (blocks[j].n !== "p") return null; if (pinfo[j].text) return j; } return null; };
+  // prossimo paragrafo non vuoto (null se prima viene una tabella o la fine), con un solo passaggio all'indietro
+  const nextNonEmpty = new Array(blocks.length).fill(null);
+  for (let i = blocks.length - 2; i >= 0; i--) nextNonEmpty[i] = blocks[i + 1].n !== "p" ? null : pinfo[i + 1].text ? i + 1 : nextNonEmpty[i + 1];
   const roles = new Array(blocks.length).fill(null);
   let manual = false;
   for (let i = 0; i < blocks.length; i++) {
@@ -315,7 +340,7 @@ function parseDocxInner(buffer, { id, title, source = null } = {}) {
     if (manual && isManualEntry(m.raw)) { roles[i] = "entry"; continue; }
     manual = false;
     if (INDEX_TITLE.test(m.text)) {
-      const j = nextText(i);
+      const j = nextNonEmpty[i];
       if (j !== null && (structural(j) || isManualEntry(pinfo[j].raw))) { roles[i] = "title"; manual = !structural(j); }
     }
   }

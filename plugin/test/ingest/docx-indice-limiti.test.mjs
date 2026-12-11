@@ -3,6 +3,10 @@
 //  1. MANUAL_TOC_ENTRY (voce d'indice scritta a mano) era applicata a tutto il paragrafo: una fila di 200k puntini senza
 //     numero finale costava O(n²) passi di backtracking (decine di secondi). Ora si guarda solo la coda del paragrafo e un
 //     paragrafo lungo non è mai una voce d'indice.
+//  2. tocFieldParagraphs copiava per ogni paragrafo lo stack dei campi aperti (new Set(stack.filter(...))): con molti
+//     `begin` senza chiusura il costo era O(campi × paragrafi). Ora una pila dei soli campi TOC aperti e al più tre
+//     riferimenti per paragrafo, con un tetto alla profondità e al numero dei campi: oltre il tetto il riconoscimento per
+//     campo si disattiva con un avviso. Il prossimo paragrafo non vuoto si calcola con un solo passaggio all'indietro.
 // Il parser gira in un processo figlio con un tempo massimo: prima della correzione il figlio non finiva in tempo.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -43,4 +47,15 @@ test("una fila di 200k puntini senza numero di pagina dopo «Sommario»: niente 
   // una voce scritta a mano normale resta riconosciuta (coda del paragrafo)
   const ok = parseInChild(docx(p(t("Sommario")) + p(t(`Introduzione ${".".repeat(60)} 3`)) + p(t(`Procedura ${".".repeat(60)} 4`)) + p(t("Corpo del documento."))), 8000);
   assert.deepEqual(ok.toc, [`Introduzione ${".".repeat(60)} 3`, `Procedura ${".".repeat(60)} 4`]);
+});
+
+test("30k campi begin senza chiusura e paragrafi vuoti: tempo lineare, riconoscimento per campo disattivato con un avviso", () => {
+  const parts = [];
+  for (let i = 0; i < 30_000; i++) parts.push(p(`<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o </w:instrText></w:r>${i % 3 ? "" : t(`Riga ${i}`)}`));
+  for (let i = 0; i < 20_000; i++) parts.push(p(i % 1000 ? "" : t("Sommario")));
+  parts.push(p(t("Ultimo paragrafo.")));
+  const r = parseInChild(docx(parts.join("")), 15000);
+  assert.ok(r.ms < 6000, `${Math.round(r.ms)} ms`);
+  assert.ok(r.warnings.some((w) => /campi del documento oltre il limite/.test(w)), JSON.stringify(r.warnings));
+  assert.ok(r.paragraphs.includes("Riga 0") && r.paragraphs.includes("Ultimo paragrafo."), "il contenuto resta");
 });
