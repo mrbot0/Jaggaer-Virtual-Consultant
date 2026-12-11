@@ -17,6 +17,7 @@ import { xrayPin } from "../../hooks/lib/alm.mjs";
 import { readJsonl } from "../../hooks/lib/state-summary.mjs";
 import { openFrom, closeOpen, OPEN_TTL_MS, sessionTtlMs } from "../../hooks/lib/invocations.mjs";
 import { checkSessionText, parseSessionText } from "../../hooks/lib/session-state.mjs";
+import { reservedSnapshot } from "../../hooks/lib/reserved-hosts.mjs";
 
 const REGISTRY = JSON.parse(readFileSync(new URL("../../schemas/registry.json", import.meta.url), "utf8"));
 export const SCOPES = REGISTRY.scopes;
@@ -447,6 +448,10 @@ async function useEnv(ws, sid, raw, { actor }) {
     id: n.id, type: n.type, ...(typeof n.label === "string" ? { label: n.label } : {}), base_url: n.base_url, allowed_hosts: n.allowed_hosts, policy: n.policy,
     source_sha256: envs.sha256, remediation: remediation.doc, remediation_sha256: remediation.sha256,
     declared_at: new Date().toISOString(), verified: false, verified_at: null, signals: {},
+    // 11/12/2026 (revisione di sicurezza del punto 8): istantanea degli host riservati (altre voci, produzione per prima, e
+    // impronta delle voci di produzione) in session.json, che i guard proteggono: environments.yaml è scrivibile dagli agenti
+    // e togliere una voce non deve liberarne gli host (hooks/lib/reserved-hosts.mjs); unita a quella già in sessione
+    reserved: reservedSnapshot(envs.doc, id, before.env?.reserved),
   };
   // 18/11/2026 (ciclo di bug fixing): la frase ESPLORA vale per l'ambiente in cui l'ha scritta l'utente. Cambiando ambiente
   // la modalità esplorazione restava in session.json e i guard negavano ogni azione chiedendo «ESPLORA SANDBOX» anche in

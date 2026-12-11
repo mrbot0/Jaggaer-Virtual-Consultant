@@ -56,8 +56,9 @@ const HEALTH = /knowledge\.db|\bdatabase\b|sqlite|\bdoctor\b|integrit[àa]|\bloc
 // correzioni, approvazioni, produzione) ⇒ decide l'utente; mai «invochi workspace-manager», che potrebbe allargare da sé
 // policy e perimetro riscrivendo i file di ambiente
 // 11/12/2026 (punti aperti, punto 8): l'host di un altro ambiente del cliente non si ripara aggiungendolo ad allowed_hosts
-// dell'ambiente della sessione (workspace-manager), ma dichiarando quell'ambiente: decide l'utente
-const USER = /write_data|config_levels|\blivello\b|perimetro|remediation|approv|APPROVO|produzione|prod_allowed_red|second_approver|altro ambiente del cliente/i;
+// dell'ambiente della sessione (workspace-manager), ma dichiarando quell'ambiente: decide l'utente; lo stesso per l'host
+// riservato a un altro cliente del workspace (correzioni della revisione di sicurezza)
+const USER = /write_data|config_levels|\blivello\b|perimetro|remediation|approv|APPROVO|produzione|prod_allowed_red|second_approver|altro ambiente del cliente|altro cliente del workspace/i;
 // 18/11/2026 (ciclo di bug fixing, sessione reale ENEL): «server MCP ccd_turn non ammesso con un ambiente dichiarato»
 // finiva fra i problemi di workspace («invochi workspace-manager»), che non può ammettere uno strumento non classificato
 const UNCLASSIFIED_TOOL = /\bserver MCP\b.*\bnon ammesso\b|strumento non classificato/i;

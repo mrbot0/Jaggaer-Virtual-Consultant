@@ -5,8 +5,11 @@
 //    (userinfo, suffissi, prefissi, IP, schemi non http(s), porte non dichiarate,
 //    redirect SSO verso host non in lista ⇒ deny "host non dichiarato"), salvo dove la policy concede
 //    navigazione_libera (esplorazione: ogni URL) o host_non_dichiarati (standard e piano in sandbox e
-//    pre-produzione verificate, 11/12/2026: solo l'host; schemi, userinfo, IP letterali e host degli altri
-//    ambienti del cliente, come la produzione, restano negati);
+//    pre-produzione verificate, 11/12/2026: solo per host assenti da allowed_hosts; restano negati schemi,
+//    userinfo, IP letterali, nomi di rete locale, porte non predefinite, host nello stesso dominio
+//    registrabile dell'ambiente e host riservati — altri ambienti del cliente, come la produzione, con
+//    l'istantanea di /use env, e altri clienti del workspace; istantanea assente, voce di produzione
+//    cambiata o file illeggibile ⇒ eccezione sospesa);
 //  - dichiarato ma non verificato (env-check) ⇒ solo navigate e letture;
 //  - script nella pagina (evaluate_script, javascript_tool, browser_evaluate,
 //    initScript, run_code) ⇒ deny fuori dall'esplorazione (piano attivo, altre modalità, produzione); `other` ⇒ deny;
@@ -28,7 +31,7 @@ import { readFileSync, statSync, mkdirSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath, join as joinPath } from "node:path";
 import { callKey } from "../ref-history.mjs";
 import { guardContext, denyAudited } from "./common.mjs";
-import { browserGuarded, declaredEnvFresh, urlRefusal, reservedHosts, outputRefusal, writesRefusal, navigateCall, CORRECTED_FROM, SCRIPT_DENIED, claudeEffectRefusal } from "./browser.mjs";
+import { browserGuarded, declaredEnvFresh, urlRefusal, undeclaredContext, outputRefusal, writesRefusal, navigateCall, CORRECTED_FROM, SCRIPT_DENIED, claudeEffectRefusal } from "./browser.mjs";
 import { isBrowserTool, mcpServer } from "../browser-tools.mjs";
 import { updateSessionFile } from "../session-state.mjs";
 import { allows } from "../policy.mjs";
@@ -69,9 +72,10 @@ function check(ctx, env, a, st) {
   if (out) return out;
   const tab = a.tab ?? null;
   const freeNav = can("navigazione_libera");
-  // host degli altri ambienti del cliente (la produzione): letti solo se l'host non è in lista, una volta per chiamata
+  // host riservati (altri ambienti del cliente, altri clienti, istantanea di /use env): letti solo se l'host non è in lista,
+  // una volta per chiamata (undeclaredContext in browser.mjs)
   let reserved;
-  const undeclaredOk = can("host_non_dichiarati") ? () => (reserved === undefined ? (reserved = reservedHosts(ctx, env)) : reserved) : null;
+  const undeclaredOk = can("host_non_dichiarati") ? () => (reserved === undefined ? (reserved = undeclaredContext(ctx, env)) : reserved) : null;
   if (a.kind === "navigate" && !a.history) {
     const r = freeNav ? null : urlRefusal(a.url, env, { customer: ctx.customer, undeclaredOk });
     if (r) return r;

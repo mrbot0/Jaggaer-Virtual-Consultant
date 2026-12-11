@@ -16,7 +16,7 @@ Una capacità vale true (sì), false (no) o { ambienti, verificato }: concessa s
 | Capacità | esplorazione | piano | standard | produzione |
 |---|---|---|---|---|
 | `navigazione_libera` — navigare verso qualunque host, anche fuori da allowed_hosts dell'ambiente | sì | no | no | no |
-| `host_non_dichiarati` — navigare verso host fuori da allowed_hosts dell'ambiente e agire sulle loro pagine (restano negati schemi diversi da http/https, credenziali nell'URL, IP letterali e host degli altri ambienti del cliente, come la produzione) | sì | sì in sandbox e preprod verificati | sì in sandbox e preprod verificati | no |
+| `host_non_dichiarati` — navigare verso host del tutto assenti da allowed_hosts dell'ambiente e agire sulle loro pagine (restano negati schemi diversi da http/https, credenziali nell'URL, IP letterali, nomi di rete locale, porte non predefinite, host nello stesso dominio registrabile dell'ambiente e host riservati: altri ambienti del cliente, come la produzione, dall'istantanea di /use env unita al file, e altri clienti del workspace; istantanea assente, voce di produzione cambiata o file illeggibile sospendono la capacità) | sì | sì in sandbox e preprod verificati | sì in sandbox e preprod verificati | no |
 | `ambiente_non_verificato` — agire anche se env-check non ha verificato l'impronta dell'ambiente | sì | no | no | no |
 | `url_ignoto` — agire anche se l'URL della pagina corrente non è noto | sì | no | no | no |
 | `scheda_diversa` — agire in una scheda diversa da quella della navigazione registrata | sì | no | no | no |

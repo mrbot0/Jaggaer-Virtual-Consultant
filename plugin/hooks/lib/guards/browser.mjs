@@ -1,7 +1,7 @@
 // Parti comuni dei guard del browser (K5, FAIL-CLOSED): contesto, classificazione,
 // allow-list degli host dell'ambiente DICHIARATO (§51.2), integrità dei file di
 // configurazione copiati in session.env da `use env`.
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, isAbsolute, join } from "node:path";
 import { guardContext, denyAudited } from "./common.mjs";
@@ -9,6 +9,8 @@ import { allows } from "../policy.mjs";
 import { resolveTarget, subset } from "../paths.mjs";
 import { classify, isBrowserTool, normalizeHost, OUTPUT_KEYS, DEVTOOLS_WRITES, devtoolsWritePath } from "../browser-tools.mjs";
 import { YAML } from "../lazy-yaml.mjs";
+import { CUSTOMER_RE } from "../workspace.mjs";
+import { validSnapshot, entryHosts, entryFingerprint, registrableDomain, isLocalName } from "../reserved-hosts.mjs";
 
 // Come `guarded` di common.mjs ma sul predicato isBrowserTool (tool_name
 // ricontrollato qui: la semantica dei matcher non è verificata). Workspace non
@@ -97,32 +99,65 @@ export function hostRemedy(host, env, customer = null) {
     ? `; oppure verifica l'ambiente con env-check: con l'impronta verificata, in sandbox e preprod, gli host non dichiarati non si negano` : "";
   return `Se l'host serve (SSO, CDN): aggiungi "${host}" ad allowed_hosts dell'ambiente ${env.id} in ${file} (lo fa workspace-manager; i guard ricaricano l'ambiente da soli), poi ripeti la navigazione${verify}`;
 }
-// 11/12/2026 (punti aperti, punto 8): host degli ALTRI ambienti del cliente (allowed_hosts e base_url delle altre voci di
-// environments.yaml) → Map host → { id, type } | null (file illeggibile). Con host_non_dichiarati restano negati: una sessione di
-// sandbox su una pagina del tenant di produzione sfuggirebbe a guard-production (che vale solo con session.env.type = prod),
-// ed è proprio la produzione che la decisione dell'utente protegge.
-export function reservedHosts(ctx, env) {
+// 11/12/2026 (punti aperti, punto 8, e correzioni della revisione di sicurezza): contesto dell'eccezione host_non_dichiarati
+// → { reserved: Map host → { id, type, otherCustomer } } oppure { suspended: motivo } (fail-closed: il diniego dell'host non
+// dichiarato torna attivo). Riservati: l'istantanea presa da /use env (session.env.reserved, in session.json che i guard
+// proteggono) unita alle altre voci di environments.yaml del cliente e a tutti gli environments.yaml degli altri clienti del
+// workspace (customers/*/config/). Sospesa se l'istantanea manca, se environments.yaml del cliente non si legge, se una voce
+// di produzione dell'istantanea è cambiata o sparita, o se il file di un altro cliente non si legge. Una sessione di sandbox
+// su una pagina del tenant di produzione sfuggirebbe a guard-production (vale solo con session.env.type = prod): è proprio
+// la produzione che la decisione dell'utente protegge.
+export function undeclaredContext(ctx, env) {
+  const snap = env.reserved;
+  if (!validSnapshot(snap)) return { suspended: `manca l'istantanea degli host riservati in session.json (ambiente dichiarato prima dell'11/12/2026): riesegui /jaggaer-virtual-consultant:use env ${env.id}` };
+  const parse = (file) => { const text = readText(file); return text == null ? undefined : YAML.parse(text); };
+  let entries;
   try {
-    const text = readText(join(ctx.ws, "customers", ctx.customer, "config", "environments.yaml"));
-    if (text == null) return null;
-    const out = new Map();
-    for (const e of YAML.parse(text)?.environments ?? []) {
-      if (!e || typeof e !== "object" || e.id === env.id) continue;
-      const hosts = Array.isArray(e.allowed_hosts) ? [...e.allowed_hosts] : [];
-      if (typeof e.base_url === "string") { try { hosts.push(new URL(e.base_url).host); } catch { /* base_url non valido: lo nega validate-env */ } }
-      for (const h of hosts) {
-        if (typeof h !== "string" || !h) continue;
-        const n = normalizeHost(h).replace(/:\d+$/, "");
-        if (n && !out.has(n)) out.set(n, { id: String(e.id), type: typeof e.type === "string" ? e.type : null });
-      }
-    }
-    return out;
-  } catch { return null; }
+    const doc = parse(join(ctx.ws, "customers", ctx.customer, "config", "environments.yaml"));
+    entries = Array.isArray(doc?.environments) ? doc.environments.filter((e) => e && typeof e === "object") : null;
+  } catch { entries = null; }
+  if (!entries) return { suspended: "environments.yaml del cliente non si legge" };
+  for (const p of snap.prod) {
+    const live = entries.find((e) => String(e.id) === p.id);
+    if (!live || live.type !== "prod" || entryFingerprint(live) !== p.sha256) return { suspended: `la voce di produzione ${p.id} di environments.yaml è cambiata o manca rispetto a /use env (la produzione la dichiara l'utente; poi /jaggaer-virtual-consultant:use env ${env.id})` };
+  }
+  const reserved = new Map();
+  for (const h of snap.hosts) reserved.set(h.host, { id: h.env, type: h.type, otherCustomer: false });
+  for (const e of entries) if (String(e.id) !== env.id) for (const h of entryHosts(e)) if (!reserved.has(h)) reserved.set(h, { id: String(e.id), type: typeof e.type === "string" ? e.type : null, otherCustomer: false });
+  let dirs;
+  try { dirs = readdirSync(join(ctx.ws, "customers"), { withFileTypes: true }); } catch { return { suspended: "la cartella customers/ del workspace non si legge" }; }
+  for (const d of dirs) {
+    if (!d.isDirectory() || d.name === ctx.customer || !CUSTOMER_RE.test(d.name)) continue;
+    let doc;
+    try { doc = parse(join(ctx.ws, "customers", d.name, "config", "environments.yaml")); } catch { return { suspended: "l'environments.yaml di un altro cliente del workspace non si legge" }; }
+    if (doc == null) continue;
+    if (!Array.isArray(doc.environments)) return { suspended: "l'environments.yaml di un altro cliente del workspace non si legge" };
+    for (const e of doc.environments) for (const h of entryHosts(e)) if (!reserved.has(h)) reserved.set(h, { otherCustomer: true });
+  }
+  return { reserved };
+}
+
+// Eccezione host_non_dichiarati per un host ASSENTE da allowed_hosts → { allow } | { reason } | { suspended }. Restano negati
+// i nomi di rete locale e le porte non predefinite (prima di ogni lettura di file), gli host riservati (il motivo nomina
+// l'ambiente o dice che è di un altro cliente) e gli host nello stesso dominio registrabile di un host dell'ambiente (con ogni
+// probabilità un altro tenant dello stesso fornitore); con l'eccezione sospesa vale il diniego dell'host non dichiarato.
+function undeclaredVerdict(host, port, env, context, { customer, remedy }) {
+  const fix = (h) => (remedy ? `. ${hostRemedy(h, env, customer)}` : "");
+  if (isLocalName(host)) return { reason: `host di rete locale non ammesso: ${host} (localhost, nomi senza punto, .local, .internal, .lan, .corp e home.arpa restano negati anche in sandbox e preprod se non sono in allowed_hosts)${fix(host)}` };
+  if (port) return { reason: `porta non predefinita verso un host non dichiarato: ${host}:${port} (fuori da allowed_hosts solo le porte predefinite di http e https)${fix(`${host}:${port}`)}` };
+  const c = context();
+  const other = c.reserved?.get(host);
+  if (other?.otherCustomer) return { reason: `host riservato: ${host} è dichiarato per un altro cliente del workspace e non si raggiunge da questa sessione${remedy ? " (non si aggira aggiungendolo ad allowed_hosts: serve una sessione su quel cliente, la decide l'utente)" : ""}` };
+  if (other) return { reason: `host di un altro ambiente del cliente: ${host} (dichiarato per l'ambiente ${other.id}, la sessione è sull'ambiente ${env.id})${remedy ? `. Per lavorarci serve /jaggaer-virtual-consultant:use env ${other.id}${other.type === "prod" ? " (la produzione la dichiara l'utente)" : ""}` : ""}` };
+  const dom = registrableDomain(host);
+  const own = new Set([...allowList(env).map((e) => e.host), ...entryHosts({ base_url: env.base_url })].map(registrableDomain));
+  if (own.has(dom)) return { reason: `host non dichiarato nello stesso dominio dell'ambiente (${dom}): ${host}; con ogni probabilità è un altro tenant, quindi resta negato anche in sandbox e preprod${fix(host)}` };
+  return c.suspended ? { suspended: c.suspended } : { allow: true };
 }
 
 // `undeclaredOk` (11/12/2026, punti aperti, punto 8: capacità host_non_dichiarati della policy, decisione dell'utente):
-// funzione → reservedHosts; l'host può stare fuori da allowed_hosts, tranne gli host degli altri ambienti del cliente (o se
-// environments.yaml non si legge: come prima). Restano negati gli schemi non http(s), le credenziali nell'URL e gli IP letterali.
+// funzione → undeclaredContext, chiamata solo se serve. Vale per un host del tutto assente da allowed_hosts (un host dichiarato
+// con un'altra porta resta negato); schemi non http(s), credenziali nell'URL e IP letterali restano negati comunque.
 export function urlRefusal(raw, env, { customer = null, remedy = true, undeclaredOk = null } = {}) {
   if (typeof raw !== "string" || !raw.trim()) return "URL mancante o non valido";
   let u;
@@ -132,21 +167,19 @@ export function urlRefusal(raw, env, { customer = null, remedy = true, undeclare
   const host = u.hostname.toLowerCase().replace(/\.$/, "");
   if (!host) return "URL senza host";
   if (host.startsWith("[") || IPV4.test(host)) return `IP letterale non ammesso: ${host}`;
-  const ok = allowList(env).some((e) => e.host === host && e.port === (u.port ?? ""));
-  if (!ok && typeof undeclaredOk === "function") {
-    const reserved = undeclaredOk();
-    if (reserved instanceof Map && !reserved.has(host)) return null;
-    if (reserved instanceof Map) {
-      const other = reserved.get(host);
-      return `host di un altro ambiente del cliente: ${host} (dichiarato per l'ambiente ${other.id}, la sessione è sull'ambiente ${env.id})${remedy ? `. Per lavorarci serve /jaggaer-virtual-consultant:use env ${other.id}${other.type === "prod" ? " (la produzione la dichiara l'utente)" : ""}` : ""}`;
-    }
+  const declared = allowList(env);
+  const ok = declared.some((e) => e.host === host && e.port === (u.port ?? ""));
+  if (ok) return null;
+  const sameHost = declared.some((e) => e.host === host);
+  let suspended = null;
+  if (!sameHost && typeof undeclaredOk === "function") {
+    const v = undeclaredVerdict(host, u.port ?? "", env, undeclaredOk, { customer, remedy });
+    if (v.allow) return null;
+    if (v.reason) return v.reason;
+    suspended = v.suspended;
   }
-  if (!ok) {
-    const sameHost = allowList(env).some((e) => e.host === host);
-    if (sameHost) return `porta non dichiarata: ${host}:${u.port} (ambiente ${env.id})${remedy ? `. ${hostRemedy(`${host}:${u.port}`, env, customer)}` : ""}`;
-    return `host non dichiarato: ${host} (ambiente ${env.id}; allowed_hosts: ${env.allowed_hosts.join(", ")})${remedy ? `. ${hostRemedy(host, env, customer)}` : ""}`;
-  }
-  return null;
+  if (sameHost) return `porta non dichiarata: ${host}:${u.port} (ambiente ${env.id})${remedy ? `. ${hostRemedy(`${host}:${u.port}`, env, customer)}` : ""}`;
+  return `host non dichiarato: ${host} (ambiente ${env.id}; allowed_hosts: ${env.allowed_hosts.join(", ")}${suspended ? `; eccezione di sandbox e preprod sospesa: ${suspended}` : ""})${remedy ? `. ${hostRemedy(host, env, customer)}` : ""}`;
 }
 
 // Script nella pagina (giro di correzione 1, I1): negati senza denylist dove la policy non concede script_nella_pagina —
